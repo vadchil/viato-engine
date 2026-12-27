@@ -231,8 +231,16 @@ def main():
     exclude_players = set()
     if args.mode == "train" and os.path.exists(HOLDOUT_PLAYERS_PATH):
         with open(HOLDOUT_PLAYERS_PATH, "r", encoding="utf-8") as hf:
-            exclude_players = set(json.load(hf).get("players", []))
-        print(f"[HOLDOUT] Excluding {len(exclude_players)} unseen-test usernames from training collection", flush=True)
+            holdout = json.load(hf)
+        exclude_players = set(holdout.get("players", []))
+        holdout_months = set(holdout.get("months", []))
+        months = [m for m in months if m not in holdout_months]
+        if not months:
+            raise ValueError(f"All requested --months overlap holdout months: {sorted(holdout_months)}")
+        print(
+            f"[HOLDOUT] Excluding {len(exclude_players)} unseen-test usernames and months {sorted(holdout_months)} from training collection",
+            flush=True,
+        )
 
     # 10 brackets x [Bullet, Blitz, Rapid]
     base_quotas = [
@@ -336,6 +344,10 @@ def main():
 
                 w_info = g.get("white", {})
                 b_info = g.get("black", {})
+                wu = w_info.get("username", "").lower()
+                bu = b_info.get("username", "").lower()
+                if wu in exclude_players or bu in exclude_players:
+                    continue
                 try:
                     welo = int(w_info.get("rating", 0))
                     belo = int(b_info.get("rating", 0))

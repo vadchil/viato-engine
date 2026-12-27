@@ -250,15 +250,22 @@ class TsvChessIterableDataset(IterableDataset):
         self.max_games = max_games
 
     def __iter__(self):
-        rng = random.Random(self.seed + (torch.utils.data.get_worker_info().id if torch.utils.data.get_worker_info() else 0))
-        games_seen = 0
+        worker_info = torch.utils.data.get_worker_info()
+        worker_id = worker_info.id if worker_info is not None else 0
+        num_workers = worker_info.num_workers if worker_info is not None else 1
+        rng = random.Random(self.seed + worker_id)
+        line_idx = 0
         for path, platform in self.tsv_specs:
             if not os.path.exists(path):
                 continue
             with open(path, "r", encoding="utf-8") as f:
                 for line in f:
-                    if self.max_games > 0 and games_seen >= self.max_games:
+                    if self.max_games > 0 and line_idx >= self.max_games:
                         return
+                    cur_idx = line_idx
+                    line_idx += 1
+                    if (cur_idx % num_workers) != worker_id:
+                        continue
                     parts = line.rstrip("\n").split("\t")
                     if len(parts) < 9:
                         continue
@@ -274,7 +281,6 @@ class TsvChessIterableDataset(IterableDataset):
                     board = chess.Board()
                     prev_board = None
                     last_move = None
-                    games_seen += 1
 
                     for ply, san in enumerate(san_moves):
                         try:
