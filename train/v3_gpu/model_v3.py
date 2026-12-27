@@ -174,17 +174,17 @@ class ViatoNetV3(nn.Module):
             x = blk(x, cond)
         x = self.final_norm(x)  # (B, 64, D)
 
-        # 64x64 bilinear spatial policy logits
-        q = self.pol_from(x)  # (B, 64, D)
-        k = self.pol_to(x)    # (B, 64, D)
+        # 64x64 bilinear spatial policy logits (computed in FP32 so -1e9 mask cannot overflow FP16)
+        q = self.pol_from(x).float()  # (B, 64, D)
+        k = self.pol_to(x).float()    # (B, 64, D)
         pair_logits = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_model)
-        fb = self.pol_from_bias(x)                  # (B, 64, 1)
-        tb = self.pol_to_bias(x).transpose(-2, -1)  # (B, 1, 64)
-        rb = self.pol_rel_bias[self.rel_idx].unsqueeze(0)  # (1, 64, 64)
+        fb = self.pol_from_bias(x).float()                  # (B, 64, 1)
+        tb = self.pol_to_bias(x).float().transpose(-2, -1)  # (B, 1, 64)
+        rb = self.pol_rel_bias.float()[self.rel_idx].unsqueeze(0)  # (1, 64, 64)
         policy_logits = (pair_logits + fb + tb + rb).view(x.size(0), 4096)
 
         if legal_mask is not None:
-            policy_logits = policy_logits.masked_fill(~legal_mask, -1e4)
+            policy_logits = policy_logits.masked_fill(~legal_mask, -1e9)
 
         promo_logits = self.promo_head(x.mean(dim=1))  # (B, 4)
 

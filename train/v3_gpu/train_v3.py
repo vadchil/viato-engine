@@ -33,6 +33,19 @@ def make_loader(tsv_specs, batch_size, sample_prob, workers=2, seed=42, max_game
     )
 
 
+def masked_policy_loss(logits: torch.Tensor, target: torch.Tensor, legal_mask: torch.Tensor, eps: float = 0.0) -> torch.Tensor:
+    """Cross-entropy over legal moves only; distributes label smoothing strictly across legal moves."""
+    logits_f = logits.float().masked_fill(~legal_mask, -1e9)
+    log_probs = F.log_softmax(logits_f, dim=-1)
+    nll = -log_probs.gather(dim=-1, index=target.unsqueeze(-1)).squeeze(-1)
+    if eps <= 0.0:
+        return nll.mean()
+    legal_f = legal_mask.float()
+    n_legal = legal_f.sum(dim=-1).clamp(min=1.0)
+    smooth_loss = -(log_probs.masked_fill(~legal_mask, 0.0) * legal_f).sum(dim=-1) / n_legal
+    return ((1.0 - eps) * nll + eps * smooth_loss).mean()
+
+
 @torch.no_grad()
 def evaluate(model, loader, device, max_batches: int = 0):
     model.eval()
@@ -49,15 +62,17 @@ def evaluate(model, loader, device, max_batches: int = 0):
         sq, glob, rbf, mask, target, _promo, wdl_t, _lt = [x.to(device, non_blocking=True) for x in batch]
         with torch.amp.autocast("cuda", dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16, enabled=device.type == "cuda"):
             out = model(sq, glob, rbf, mask)
-            pl = F.cross_entropy(out["policy_logits"], target, reduction="sum")
-            vl = F.cross_entropy(out["wdl_logits"], wdl_t, reduction="sum")
 
-        probs_wdl = F.softmax(out["wdl_logits"].float(), dim=-1)
+        logits = out["policy_logits"].float().masked_fill(~mask, -1e9)
+        wdl_logits = out["wdl_logits"].float()
+        pl = F.cross_entropy(logits, target, reduction="sum")
+        vl = F.cross_entropy(wdl_logits, wdl_t, reduction="sum")
+
+        probs_wdl = F.softmax(wdl_logits, dim=-1)
         exp_score = probs_wdl[:, 0] + 0.5 * probs_wdl[:, 1]
         y_score = torch.where(wdl_t == 0, 1.0, torch.where(wdl_t == 1, 0.5, 0.0))
         brier_sum += float(((exp_score - y_score) ** 2).sum().item())
 
-        logits = out["policy_logits"]
         preds3 = torch.topk(logits, k=3, dim=-1).indices
         top1 += int((preds3[:, 0] == target).sum().item())
         top3 += int((preds3 == target.unsqueeze(-1)).any(dim=-1).sum().item())
@@ -108,9 +123,12 @@ def main():
         sq = torch.randn(B, 64, 48, device=device)
         gl = torch.randn(B, 32, device=device)
         rbf = torch.softmax(torch.randn(B, 10, device=device), dim=-1)
-        mask = torch.ones(B, 4096, dtype=torch.bool, device=device)
+        mask = torch.zeros(B, 4096, dtype=torch.bool, device=device)
+        mask[:, :32] = True
+        tgt = torch.randint(0, 32, (B,), device=device)
         out = model(sq, gl, rbf, mask)
-        loss = F.cross_entropy(out["policy_logits"], torch.randint(0, 4096, (B,), device=device))
+        loss = masked_policy_loss(out["policy_logits"], tgt, mask, eps=args.label_smoothing)
+        assert torch.isfinite(loss), f"Non-finite smoke-test loss: {loss}"
         loss.backward()
         print("SMOKE_TEST_OK", {k: list(v.shape) for k, v in out.items()}, "loss=", round(float(loss.item()), 4))
         return
@@ -169,8 +187,8 @@ def main():
             amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
             with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 out = model(sq, glob, rbf, mask)
-                loss_p = F.cross_entropy(out["policy_logits"], target, label_smoothing=args.label_smoothing)
-                loss_v = F.cross_entropy(out["wdl_logits"], wdl_t)
+                loss_p = masked_policy_loss(out["policy_logits"], target, mask, eps=args.label_smoothing)
+                loss_v = F.cross_entropy(out["wdl_logits"].float(), wdl_t)
                 loss_t = F.smooth_l1_loss(out["log_time_pred"], log_dt)
                 pm = promo >= 0
                 loss_pr = F.cross_entropy(out["promo_logits"][pm], promo[pm]) if pm.any() else 0.0

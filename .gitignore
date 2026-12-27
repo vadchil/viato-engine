@@ -20,6 +20,9 @@ data/chesscom_*
 data/*-v1.*
 data/*_v1.h
 data/clk_stats.json
+data/viato-v3-int8.bin
+data/eval_report.json
+data/golden_v3.json
 
 # Node / Python / OS
 node_modules/
