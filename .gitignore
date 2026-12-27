@@ -16,6 +16,7 @@ data/train.bin
 data/train_v2.bin
 data/val.bin
 data/unseen_test_v2.bin
+data/chesscom_*
 data/*-v1.*
 data/*_v1.h
 data/clk_stats.json

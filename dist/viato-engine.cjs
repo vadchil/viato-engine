@@ -17,6 +17,12 @@ const TIME_CONTROLS = Object.freeze({
   rapid: 2,
 });
 
+const PLATFORMS = Object.freeze({
+  lichess: 0,
+  chesscom: 1,
+  fide: 2,
+});
+
 const GAME_STATUS = Object.freeze({
   0: "ongoing",
   1: "checkmate",
@@ -47,6 +53,17 @@ function resolveTimeControl(tc) {
   return TIME_CONTROLS.blitz;
 }
 
+function resolvePlatform(plat) {
+  if (typeof plat === "number") return Math.max(0, Math.min(2, plat | 0));
+  if (typeof plat === "string") {
+    const key = plat.toLowerCase().replace(/[^a-z]/g, "");
+    if (key === "chesscom" || key === "chess") return PLATFORMS.chesscom;
+    if (key === "fide") return PLATFORMS.fide;
+    if (key === "lichess") return PLATFORMS.lichess;
+  }
+  return PLATFORMS.lichess;
+}
+
 class ViatoEngine {
   constructor(instance, defaults = {}) {
     this._instance = instance;
@@ -62,13 +79,17 @@ class ViatoEngine {
     this.netLoaded = (initFlags & 1) !== 0;
     this.bookLoaded = (initFlags & 2) !== 0;
     this.isV2 = (initFlags & 4) !== 0;
+    this.isV3 = (initFlags & 8) !== 0;
 
-    this.elo = typeof defaults.elo === "number" ? defaults.elo : 1600;
+    this.elo = typeof defaults.elo === "number" ? Math.max(1000, Math.min(3000, Math.round(defaults.elo))) : 1600;
     this.style = defaults.style || "balanced";
     this.timeControl = defaults.timeControl || "blitz";
+    this.platform = defaults.platform || "lichess";
     this.useBook = defaults.useBook !== false;
     this.enableStrategy = defaults.enableStrategy !== false;
     this.enableMood = defaults.enableMood !== false;
+    this.enableAdaptive = defaults.enableAdaptive !== false;
+    this.multiPv = typeof defaults.multiPv === "number" ? Math.max(1, Math.min(5, defaults.multiPv | 0)) : 3;
 
     if (defaults.seed !== undefined) {
       this.setSeed(defaults.seed);
@@ -117,7 +138,7 @@ class ViatoEngine {
   }
 
   setElo(elo) {
-    this.elo = Math.max(1000, Math.min(2500, Math.round(Number(elo) || 1600)));
+    this.elo = Math.max(1000, Math.min(3000, Math.round(Number(elo) || 1600)));
     return this;
   }
 
@@ -128,6 +149,16 @@ class ViatoEngine {
 
   setTimeControl(tc) {
     this.timeControl = tc;
+    return this;
+  }
+
+  setPlatform(platform) {
+    this.platform = platform;
+    return this;
+  }
+
+  setMultiPv(n) {
+    this.multiPv = Math.max(1, Math.min(5, Math.round(Number(n) || 3)));
     return this;
   }
 
@@ -189,13 +220,13 @@ class ViatoEngine {
   }
 
   inspectPolicy(options = {}) {
-    const elo = Math.max(1000, Math.min(2500, Math.round(options.elo ?? this.elo)));
+    const elo = Math.max(1000, Math.min(3000, Math.round(options.elo ?? this.elo)));
     const temp = typeof options.temperature === "number" ? options.temperature : 1.0;
     return JSON.parse(this._readOut(this._ex.viato_inspect_policy_json(elo, temp)));
   }
 
   think(options = {}) {
-    const elo = Math.max(1000, Math.min(2500, Math.round(options.elo ?? this.elo)));
+    const elo = Math.max(1000, Math.min(3000, Math.round(options.elo ?? this.elo)));
     const style = resolveStyle(options.style ?? this.style);
     const maxNodes = options.maxNodes ? Math.max(1, options.maxNodes | 0) : 0;
     const useBook = (options.useBook ?? this.useBook) ? 1 : 0;
@@ -205,11 +236,19 @@ class ViatoEngine {
     const tcClass = resolveTimeControl(options.timeControl ?? this.timeControl);
     const enableStrategy = (options.enableStrategy ?? this.enableStrategy) ? 1 : 0;
     const enableMood = (options.enableMood ?? this.enableMood) ? 1 : 0;
+    const platform = resolvePlatform(options.platform ?? this.platform);
+    const enableAdaptive = (options.enableAdaptive ?? this.enableAdaptive) ? 1 : 0;
+    const multiPv = Math.max(1, Math.min(5, Math.round(options.multiPv ?? this.multiPv)));
 
     const t0 = performance.now();
-    const len = this._ex.viato_search_v2_json
-      ? this._ex.viato_search_v2_json(elo, style, maxNodes, useBook, temp, timeLeftMs, incMs, tcClass, enableStrategy, enableMood)
-      : this._ex.viato_search_json(elo, style, maxNodes, useBook, temp, timeLeftMs, incMs);
+    const len = this._ex.viato_search_v3_json
+      ? this._ex.viato_search_v3_json(
+          elo, style, maxNodes, useBook, temp, timeLeftMs, incMs,
+          tcClass, enableStrategy, enableMood, platform, enableAdaptive, multiPv
+        )
+      : this._ex.viato_search_v2_json
+        ? this._ex.viato_search_v2_json(elo, style, maxNodes, useBook, temp, timeLeftMs, incMs, tcClass, enableStrategy, enableMood)
+        : this._ex.viato_search_json(elo, style, maxNodes, useBook, temp, timeLeftMs, incMs);
     const result = JSON.parse(this._readOut(len));
     result.computeMs = Math.round((performance.now() - t0) * 100) / 100;
     if (options.applyMove && result.uci) this.playMoves(result.uci);
@@ -227,5 +266,6 @@ module.exports = {
   createViatoEngine: (options) => ViatoEngine.create(options),
   STYLES,
   TIME_CONTROLS,
+  PLATFORMS,
   GAME_STATUS,
 };

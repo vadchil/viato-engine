@@ -129,10 +129,10 @@ static MoodMod mood_compute_modifiers(
     mod.time_pressure = classify_time_pressure(time_left_ms);
     mod.mood_shift = ms->last_shift;
 
-    // 1. Mood effect on temperature, search discipline, and evaluation noise
-    float t_elo = v_clampf((elo - 1000.0f) / 1500.0f, 0.0f, 1.0f);
-    // Stronger players resist tilt slightly better, but still feel it
-    float tilt_damp = 1.0f - 0.30f * t_elo;
+    // 1. Mood effect on temperature, search discipline, and evaluation noise (1000..3000 Elo)
+    float t_elo = v_clampf((elo - 1000.0f) / 2000.0f, 0.0f, 1.0f);
+    // Stronger players / GMs resist tilt better, but still feel pressure
+    float tilt_damp = 1.0f - 0.42f * t_elo;
 
     if (!enable_mood) {
         mod.temp_multiplier = 1.0f;
@@ -169,8 +169,8 @@ static MoodMod mood_compute_modifiers(
         mod.sim_multiplier  *= 0.18f;
         mod.temp_multiplier *= 1.45f;
         mod.noise_add       += 0.055f * tilt_damp;
-        // Scale panic intuition cap mildly with Elo (12 nodes at 1000 -> 45 nodes at 2500)
-        mod.panic_cap_nodes = 12 + (int)(33.0f * t_elo);
+        // Scale panic intuition cap smoothly across 1000..3000 (12 nodes at 1000 -> 60 nodes at 3000 GM)
+        mod.panic_cap_nodes = 12 + (int)(48.0f * t_elo);
     }
 
     return mod;

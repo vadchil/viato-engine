@@ -98,9 +98,9 @@ static void apply_strategy_layer(
         if (qvals[i] > best_q) best_q = qvals[i];
     }
 
-    // Strength of strategic awareness scales smoothly with Elo (1000=subtle, 1800+=strong)
-    float t_elo = v_clampf((elo - 1000.0f) / 1500.0f, 0.0f, 1.0f);
-    float gain = 0.55f + 0.65f * t_elo;
+    // Strength of strategic awareness scales smoothly across 1000..3000 Elo (1000=subtle, 1800+=strong, 2700+=GM)
+    float t_elo = v_clampf((elo - 1000.0f) / 2000.0f, 0.0f, 1.0f);
+    float gain = 0.55f + 0.70f * t_elo;
 
     float best_pos_d = 0.0f, worst_neg_d = 0.0f;
     int us = b->side;

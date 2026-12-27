@@ -1,20 +1,32 @@
 #!/usr/bin/env node
 /**
- * ViatoEngine V2 UCI Protocol CLI (Compatible with CuteChess, Arena, BanksiaGUI, Lichess-Bot)
+ * ViatoEngine V3 UCI Protocol CLI (Elo 1000-3000 + MultiPV + Depth-Adaptive + Strategy + Mood)
  * Usage: node dist/viato-uci.js
  */
 import readline from "node:readline";
 import { ViatoEngine } from "./viato-engine.js";
 
-const engine = await ViatoEngine.create({ elo: 1600, style: "balanced", useBook: true, enableStrategy: true, enableMood: true });
+const engine = await ViatoEngine.create({
+  elo: 1600,
+  style: "balanced",
+  platform: "lichess",
+  useBook: true,
+  enableStrategy: true,
+  enableMood: true,
+  enableAdaptive: true,
+  multiPv: 3,
+});
 
 let opts = {
   elo: 1600,
   style: "balanced",
   timeControl: "blitz",
+  platform: "lichess",
   ownBook: true,
   enableStrategy: true,
   enableMood: true,
+  enableAdaptive: true,
+  multiPv: 3,
   simulateThinkTime: false,
 };
 
@@ -31,12 +43,15 @@ rl.on("line", async (raw) => {
   const cmd = parts[0];
 
   if (cmd === "uci") {
-    send("id name ViatoEngine 2.0 (Human Neural WASM + Strategy + Mood)");
+    send("id name ViatoEngine 3.0-dev (Human Neural WASM 1000-3000 + Adaptive + MultiPV)");
     send("id author ViatoEngine Project");
     send("option name UCI_LimitStrength type check default true");
-    send("option name UCI_Elo type spin default 1600 min 1000 max 2500");
+    send("option name UCI_Elo type spin default 1600 min 1000 max 3000");
+    send("option name MultiPV type spin default 3 min 1 max 5");
+    send("option name Platform type combo default lichess var lichess var chesscom var fide");
     send("option name Personality type combo default balanced var balanced var aggressive var solid var tactical var positional");
     send("option name TimeControl type combo default blitz var bullet var blitz var rapid");
+    send("option name DepthAdaptive type check default true");
     send("option name EnableStrategyLayer type check default true");
     send("option name EnableMoodSystem type check default true");
     send("option name SessionMood type spin default 100 min 60 max 175");
@@ -54,14 +69,23 @@ rl.on("line", async (raw) => {
       const name = parts.slice(nameIdx + 1, valIdx).join(" ").toLowerCase();
       const val = parts.slice(valIdx + 1).join(" ").trim();
       if (name === "uci_elo") {
-        opts.elo = Math.max(1000, Math.min(2500, parseInt(val, 10) || 1600));
+        opts.elo = Math.max(1000, Math.min(3000, parseInt(val, 10) || 1600));
         engine.setElo(opts.elo);
+      } else if (name === "multipv") {
+        opts.multiPv = Math.max(1, Math.min(5, parseInt(val, 10) || 3));
+        engine.setMultiPv(opts.multiPv);
+      } else if (name === "platform") {
+        opts.platform = val.toLowerCase();
+        engine.setPlatform(opts.platform);
       } else if (name === "personality") {
         opts.style = val.toLowerCase();
         engine.setStyle(opts.style);
       } else if (name === "timecontrol") {
         opts.timeControl = val.toLowerCase();
         engine.setTimeControl(opts.timeControl);
+      } else if (name === "depthadaptive") {
+        opts.enableAdaptive = val.toLowerCase() === "true";
+        engine.enableAdaptive = opts.enableAdaptive;
       } else if (name === "enablestrategylayer") {
         opts.enableStrategy = val.toLowerCase() === "true";
         engine.enableStrategy = opts.enableStrategy;
@@ -109,10 +133,13 @@ rl.on("line", async (raw) => {
       elo: opts.elo,
       style: opts.style,
       timeControl: opts.timeControl,
+      platform: opts.platform,
       maxNodes,
       useBook: opts.ownBook,
       enableStrategy: opts.enableStrategy,
       enableMood: opts.enableMood,
+      enableAdaptive: opts.enableAdaptive,
+      multiPv: opts.multiPv,
       timeLeftMs,
       incMs,
     });
@@ -122,13 +149,21 @@ rl.on("line", async (raw) => {
       await new Promise((r) => setTimeout(r, wait));
     }
 
-    const wdl1000 = res.wdl.map((x) => Math.round(x * 1000)).join(" ");
-    const pvStr = res.pv.join(" ");
+    const lines = res.insights && res.insights.lines && res.insights.lines.length > 0 ? res.insights.lines : null;
+    if (lines) {
+      for (const l of lines) {
+        const wdl1000 = l.wdl.map((x) => Math.round(x * 1000)).join(" ");
+        const pvStr = (l.pvUci || [l.uci]).join(" ");
+        send(
+          `info depth ${res.depth} multipv ${l.rank} nodes ${res.nodes} time ${Math.max(1, Math.round(res.computeMs))} score cp ${l.evalCp} wdl ${wdl1000} pv ${pvStr}`
+        );
+      }
+    }
     const strat = res.strategy ? res.strategy.mode : "neutral";
     const psy = res.psychology ? `${res.psychology.state}(${res.psychology.mood.toFixed(2)})/${res.psychology.timePressure}` : "normal";
-    send(
-      `info depth ${res.depth} nodes ${res.nodes} time ${Math.max(1, Math.round(res.computeMs))} score cp ${res.evalCp} wdl ${wdl1000} string strategy=${strat} mood=${psy} humanThinkMs=${res.thinkTimeMs} book=${res.fromBook} pv ${pvStr}`
-    );
+    const comp = res.complexity ? `${res.complexity.tier}(${res.complexity.score.toFixed(2)})` : "routine";
+    const tt = res.cache ? `${res.cache.ttHits}/${res.cache.ttProbes}` : "0/0";
+    send(`info string strategy=${strat} mood=${psy} complexity=${comp} tt=${tt} humanThinkMs=${res.thinkTimeMs} book=${res.fromBook}`);
     send(`bestmove ${res.uci || "0000"}`);
   } else if (cmd === "d") {
     send(`info string fen ${engine.getFen()}`);

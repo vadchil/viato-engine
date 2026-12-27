@@ -6,6 +6,8 @@
 #include "nn.h"
 #include "strategy.h"
 #include "mood.h"
+#include "tt.h"
+#include "v3_format.h"
 #include "search.h"
 #include "embedded_assets.h"
 
@@ -34,8 +36,8 @@ static ViatoEngineState g_state;
 static Board            g_board;
 static int              g_initialized = 0;
 
-#define IO_BUF_SIZE     24576
-#define UPLOAD_BUF_SIZE (3 * 1024 * 1024)
+#define IO_BUF_SIZE     49152
+#define UPLOAD_BUF_SIZE (6 * 1024 * 1024) // Up to 6 MB for V3 INT8 Transformer weights
 
 static char    g_in_buf[IO_BUF_SIZE];
 static char    g_out_buf[IO_BUF_SIZE];
@@ -82,15 +84,46 @@ static void sb_float(StrBuf *sb, float x, int decimals) {
     }
 }
 
+static void sb_motifs_json(StrBuf *sb, uint32_t mask) {
+    static const struct { uint32_t bit; const char *label; } M[] = {
+        { MOTIF_CHECK,           "check" },
+        { MOTIF_WINNING_TACTIC,  "winning_tactic" },
+        { MOTIF_FORK_THREAT,     "double_threat" },
+        { MOTIF_KING_ATTACK,     "king_attack" },
+        { MOTIF_QUEEN_TRADE,     "queen_trade" },
+        { MOTIF_PIECE_TRADE,     "piece_trade" },
+        { MOTIF_PASSED_PAWN,     "passed_pawn" },
+        { MOTIF_KING_ACTIVATION, "king_activation" },
+        { MOTIF_OUTPOST,         "outpost" },
+        { MOTIF_OPEN_FILE,       "open_file" },
+        { MOTIF_CENTER_CONTROL,  "center_control" },
+        { MOTIF_HANGING_DEFENSE, "defends_piece" },
+        { MOTIF_CASTLING,        "castling" },
+        { MOTIF_DEVELOPMENT,     "development" },
+        { MOTIF_RECAPTURE,       "recapture" },
+    };
+    sb_ch(sb, '[');
+    int first = 1;
+    for (int i = 0; i < (int)(sizeof(M) / sizeof(M[0])); i++) {
+        if (mask & M[i].bit) {
+            if (!first) sb_ch(sb, ',');
+            first = 0;
+            sb_ch(sb, '"'); sb_str(sb, M[i].label); sb_ch(sb, '"');
+        }
+    }
+    sb_ch(sb, ']');
+}
+
 static void ensure_init(void) {
     if (g_initialized) return;
     g_initialized = 1;
     chess_init();
-    g_state.rng = 0x564941544F563200ULL;
+    g_state.rng = 0x564941544F563300ULL;
     g_state.history_len = 0;
     g_state.net_loaded = net_load_from_memory(&g_state.net, VIATO_WEIGHTS_DATA, VIATO_WEIGHTS_DATA_LEN);
     g_state.book_loaded = book_init_from_memory(&g_state.book, VIATO_BOOK_DATA, VIATO_BOOK_DATA_LEN);
     mood_init(&g_state.mood, 1.0f);
+    tt_new_search(&g_state.tt);
     board_startpos(&g_board);
     g_state.history[0] = g_board.hash;
     g_state.history_len = 1;
@@ -98,7 +131,8 @@ static void ensure_init(void) {
 
 VIATO_EXPORT int viato_init(void) {
     ensure_init();
-    return (g_state.net_loaded ? 1 : 0) | (g_state.book_loaded ? 2 : 0) | 4; // bit 2 = V2 API
+    // bit 0: netLoaded, bit 1: bookLoaded, bit 2: V2 API, bit 3: V3 API (1000-3000 + Adaptive + TT + MultiPV)
+    return (g_state.net_loaded ? 1 : 0) | (g_state.book_loaded ? 2 : 0) | 4 | 8;
 }
 
 VIATO_EXPORT char *viato_in_ptr(void) { return g_in_buf; }
@@ -118,11 +152,10 @@ VIATO_EXPORT int viato_load_custom_weights(int byte_len) {
 VIATO_EXPORT int viato_set_seed(uint32_t seed_lo, uint32_t seed_hi) {
     ensure_init();
     uint64_t s = ((uint64_t)seed_hi << 32) | (uint64_t)seed_lo;
-    g_state.rng = s ? s : 0x564941544F563200ULL;
+    g_state.rng = s ? s : 0x564941544F563300ULL;
     return 1;
 }
 
-// Mood management: pass <=0 to sample a fresh random human session mood, or explicit float (0.60..1.75)
 VIATO_EXPORT int viato_set_mood(float mood_value) {
     ensure_init();
     float m = (mood_value <= 0.0f) ? sample_session_mood(&g_state) : mood_value;
@@ -148,7 +181,6 @@ VIATO_EXPORT int viato_new_game(void) {
     board_startpos(&g_board);
     g_state.history[0] = g_board.hash;
     g_state.history_len = 1;
-    // Reset in-game eval tracking while preserving session mood baseline
     g_state.mood.current_mood = g_state.mood.session_mood;
     g_state.mood.has_prev_eval[0] = 0;
     g_state.mood.has_prev_eval[1] = 0;
@@ -228,8 +260,8 @@ VIATO_EXPORT int viato_game_status(void) {
     return 0;
 }
 
-// V2 Full Human Search (with Strategy Layer + Mood/Tilt + Time Pressure + Time Control)
-VIATO_EXPORT int viato_search_v2_json(
+// V3 Full Human & GM Search (Elo 1000..3000 + Platform Calibration + Depth-Adaptive + TT Cache + Multi-PV Insight)
+VIATO_EXPORT int viato_search_v3_json(
     int   elo,
     int   style,
     int   max_nodes,
@@ -239,7 +271,10 @@ VIATO_EXPORT int viato_search_v2_json(
     int   inc_ms,
     int   tc_class,
     int   enable_strategy,
-    int   enable_mood
+    int   enable_mood,
+    int   platform,
+    int   enable_adaptive,
+    int   multi_pv
 ) {
     ensure_init();
     SearchConfig cfg;
@@ -253,6 +288,9 @@ VIATO_EXPORT int viato_search_v2_json(
     cfg.tc_class = tc_class;
     cfg.enable_strategy = enable_strategy;
     cfg.enable_mood = enable_mood;
+    cfg.platform = platform;
+    cfg.enable_adaptive = enable_adaptive;
+    cfg.multi_pv = multi_pv;
     cfg.seed = 0;
 
     SearchResult res;
@@ -271,6 +309,8 @@ VIATO_EXPORT int viato_search_v2_json(
     sb_str(&sb, "\"uci\":\""); sb_str(&sb, uci);
     sb_str(&sb, "\",\"san\":\""); sb_str(&sb, san);
     sb_str(&sb, "\",\"elo\":"); sb_int(&sb, elo);
+    sb_str(&sb, ",\"platform\":\""); sb_str(&sb, platform_name(res.platform));
+    sb_str(&sb, "\",\"internalElo\":"); sb_int(&sb, (int)(res.internal_elo + 0.5f));
     sb_str(&sb, ",\"evalCp\":"); sb_int(&sb, (int)(res.eval_cp >= 0.0f ? res.eval_cp + 0.5f : res.eval_cp - 0.5f));
     sb_str(&sb, ",\"wdl\":[");
     sb_float(&sb, res.win_prob, 4); sb_ch(&sb, ',');
@@ -281,6 +321,23 @@ VIATO_EXPORT int viato_search_v2_json(
     sb_str(&sb, ",\"nodes\":"); sb_int(&sb, res.nodes);
     sb_str(&sb, ",\"depth\":"); sb_int(&sb, res.max_depth);
     sb_str(&sb, ",\"fromBook\":"); sb_str(&sb, res.from_book ? "true" : "false");
+
+    // Depth-Adaptive Analysis telemetry
+    sb_str(&sb, ",\"complexity\":{\"score\":"); sb_float(&sb, res.complexity_score, 3);
+    sb_str(&sb, ",\"tier\":\""); sb_str(&sb, complexity_tier_name(res.complexity_tier));
+    sb_str(&sb, "\",\"budgetMultiplier\":"); sb_float(&sb, res.budget_mult, 2);
+    sb_str(&sb, ",\"baseNodes\":"); sb_int(&sb, res.base_nodes);
+    sb_str(&sb, ",\"extended\":"); sb_str(&sb, res.adaptive_extended ? "true" : "false");
+    sb_str(&sb, ",\"reason\":\""); sb_str(&sb, complexity_tier_reason(res.complexity_tier, res.adaptive_extended));
+    sb_str(&sb, "\"}");
+
+    // Transposition Table / NN Cache telemetry
+    float hit_rate = (res.tt_probes > 0) ? ((float)res.tt_hits / (float)res.tt_probes) : 0.0f;
+    sb_str(&sb, ",\"cache\":{\"ttProbes\":"); sb_int(&sb, (int)res.tt_probes);
+    sb_str(&sb, ",\"ttHits\":"); sb_int(&sb, (int)res.tt_hits);
+    sb_str(&sb, ",\"hitRate\":"); sb_float(&sb, hit_rate, 3);
+    sb_str(&sb, ",\"nnEvals\":"); sb_int(&sb, (int)res.nn_evals);
+    sb_ch(&sb, '}');
 
     // Strategy Layer object
     char prom_san[16] = "", dem_san[16] = "";
@@ -303,7 +360,7 @@ VIATO_EXPORT int viato_search_v2_json(
     sb_str(&sb, "\",\"panicMode\":"); sb_str(&sb, res.time_pressure == TP_PANIC ? "true" : "false");
     sb_ch(&sb, '}');
 
-    // PV array
+    // Primary PV array
     sb_str(&sb, ",\"pv\":[");
     for (int i = 0; i < res.pv_len; i++) {
         if (i > 0) sb_ch(&sb, ',');
@@ -311,7 +368,7 @@ VIATO_EXPORT int viato_search_v2_json(
         sb_ch(&sb, '"'); sb_str(&sb, pu); sb_ch(&sb, '"');
     }
 
-    // Candidates array (including before/after strategy rank & delta)
+    // Candidates array
     sb_str(&sb, "],\"candidates\":[");
     for (int i = 0; i < res.num_candidates; i++) {
         if (i > 0) sb_ch(&sb, ',');
@@ -333,11 +390,66 @@ VIATO_EXPORT int viato_search_v2_json(
         sb_str(&sb, ",\"tag\":\""); sb_str(&sb, tag);
         sb_str(&sb, "\"}");
     }
-    sb_str(&sb, "]}");
+
+    // Grandmaster Multi-PV Insight lines (with full SAN + UCI PVs, WDL & motifs)
+    sb_str(&sb, "],\"insights\":{\"lines\":[");
+    for (int i = 0; i < res.num_insights; i++) {
+        if (i > 0) sb_ch(&sb, ',');
+        const InsightLine *il = &res.insights[i];
+        char iu[8], is[16];
+        move_to_uci(il->move, iu);
+        move_to_san(&g_board, il->move, is);
+        sb_str(&sb, "{\"rank\":"); sb_int(&sb, i + 1);
+        sb_str(&sb, ",\"uci\":\""); sb_str(&sb, iu);
+        sb_str(&sb, "\",\"san\":\""); sb_str(&sb, is);
+        sb_str(&sb, "\",\"evalCp\":"); sb_int(&sb, (int)(il->eval_cp >= 0.0f ? il->eval_cp + 0.5f : il->eval_cp - 0.5f));
+        sb_str(&sb, ",\"wdl\":[");
+        sb_float(&sb, il->win_prob, 4); sb_ch(&sb, ',');
+        sb_float(&sb, il->draw_prob, 4); sb_ch(&sb, ',');
+        sb_float(&sb, il->loss_prob, 4);
+        sb_str(&sb, "],\"q\":"); sb_float(&sb, il->q, 4);
+        sb_str(&sb, ",\"humanProb\":"); sb_float(&sb, il->human_prob, 4);
+        sb_str(&sb, ",\"prior\":"); sb_float(&sb, il->prior, 4);
+        sb_str(&sb, ",\"visits\":"); sb_int(&sb, (int)il->visits);
+        sb_str(&sb, ",\"motifs\":"); sb_motifs_json(&sb, il->motif_mask);
+
+        sb_str(&sb, ",\"pvUci\":[");
+        for (int k = 0; k < il->pv_len; k++) {
+            if (k > 0) sb_ch(&sb, ',');
+            char pu[8]; move_to_uci(il->pv[k], pu);
+            sb_ch(&sb, '"'); sb_str(&sb, pu); sb_ch(&sb, '"');
+        }
+        sb_str(&sb, "],\"pvSan\":[");
+        Board pb = g_board;
+        for (int k = 0; k < il->pv_len; k++) {
+            if (k > 0) sb_ch(&sb, ',');
+            char ps[16]; move_to_san(&pb, il->pv[k], ps);
+            sb_ch(&sb, '"'); sb_str(&sb, ps); sb_ch(&sb, '"');
+            board_make_move(&pb, il->pv[k]);
+        }
+        sb_str(&sb, "]}");
+    }
+    sb_str(&sb, "]}}");
     return sb.pos;
 }
 
-// Backwards-compatible V1 entry point (defaults: blitz, strategy=on, mood=on)
+// Backwards-compatible V2 entry point
+VIATO_EXPORT int viato_search_v2_json(
+    int   elo,
+    int   style,
+    int   max_nodes,
+    int   use_book,
+    float temp_override,
+    int   time_left_ms,
+    int   inc_ms,
+    int   tc_class,
+    int   enable_strategy,
+    int   enable_mood
+) {
+    return viato_search_v3_json(elo, style, max_nodes, use_book, temp_override, time_left_ms, inc_ms, tc_class, enable_strategy, enable_mood, PLAT_LICHESS, 1, 3);
+}
+
+// Backwards-compatible V1 entry point
 VIATO_EXPORT int viato_search_json(
     int   elo,
     int   style,
@@ -347,7 +459,7 @@ VIATO_EXPORT int viato_search_json(
     int   time_left_ms,
     int   inc_ms
 ) {
-    return viato_search_v2_json(elo, style, max_nodes, use_book, temp_override, time_left_ms, inc_ms, TC_BLITZ, 1, 1);
+    return viato_search_v3_json(elo, style, max_nodes, use_book, temp_override, time_left_ms, inc_ms, TC_BLITZ, 1, 1, PLAT_LICHESS, 1, 3);
 }
 
 VIATO_EXPORT int viato_inspect_policy_json(int elo, float temperature) {

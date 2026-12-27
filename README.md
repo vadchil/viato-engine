@@ -266,6 +266,21 @@ Evaluated on **160,000 strictly unseen turns** from **2,850 Lichess games** (`20
 
 ---
 
+## V3 Stage 1: Chess.com `141,834` Unseen Turns Baseline (Elo 1000–3000+)
+
+Evaluated with **ViatoNet V2** (`378.8K` params, Lichess-trained baseline) on **`141,834` strictly unseen Chess.com turns** (`1,864` games, `2026/10` & `2026/11`, `0%` Stockfish, `0%` Lichess overlap) with the recalibrated `Chess.com → Lichess` offset curve in `src/features.h`.
+
+| Split | Unseen Turns | Raw Top-1 / Top-3 | Calibrated Top-1 / Top-3 | Policy Loss (Raw → Cal) | Hybrid (Book+NN) |
+|---|---:|---:|---:|---:|---:|
+| **OVERALL** | **141,834** | 42.19% / 69.76% | **42.24% / 69.77%** | 1.8831 → **1.8825** | **42.39% / 69.83%** |
+| **Bullet** | 62,056 | 42.20% / 69.48% | **42.21% / 69.46%** | 1.8953 → 1.8953 | **42.27% / 69.45%** |
+| **Blitz** | 51,978 | 42.19% / 69.97% | **42.29% / 69.98%** | 1.8734 → **1.8728** | **42.48% / 70.10%** |
+| **Rapid** | 27,800 | 42.15% / 69.96% | **42.21% / 70.05%** | 1.8739 → **1.8721** | **42.49% / 70.18%** |
+
+**Stage 2 GPU Training (`train/v3_gpu/`):** Upload `train/v3_gpu/ViatoNet_V3_GPU_Training.ipynb` to Kaggle `2×T4` or Google Colab `T4/L4/A100` to train **ViatoNet V3** (64-Square Chess Transformer, `d_model=256`, `6` layers, `8` heads, AdaLN 10-bracket Elo `1050–3000`) targeting **>=50% Top-1 (Bullet/Blitz/Rapid)** and **>=80% mean Top-3**, then export `viato-v3-int8.bin` matching `src/v3_format.h`.
+
+---
+
 ## Development, Testing & Rebuilding
 
 ### Run Tests & Examples

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ViatoEngine V2 — Human Neural Chess Engine (Strategy + Mood + Panic)</title>
+  <title>ViatoEngine V3 (Stage 1) — Elo 1000–3000, Depth-Adaptive &amp; GM Insight</title>
   <style>
     :root {
       --bg: #161512;
@@ -45,7 +45,7 @@
       gap: 16px;
       flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: baseline; gap: 12px; }
+    .brand { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
     .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
     .brand span { font-size: 12px; color: var(--muted); font-family: var(--font-mono); }
     .status-pill {
@@ -59,11 +59,11 @@
     }
 
     main {
-      max-width: 1380px;
+      max-width: 1400px;
       margin: 0 auto;
       padding: 20px 24px 36px;
       display: grid;
-      grid-template-columns: auto minmax(380px, 1fr);
+      grid-template-columns: auto minmax(400px, 1fr);
       gap: 24px;
       align-items: start;
     }
@@ -136,11 +136,11 @@
     button.primary:hover { filter: brightness(1.08); }
     input[type="text"] { cursor: text; font-family: var(--font-mono); font-size: 12px; }
 
-    .sidebar { display: flex; flex-direction: column; gap: 12px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 13px 15px; }
+    .sidebar { display: flex; flex-direction: column; gap: 11px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
     .card h2 {
       font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted);
-      margin-bottom: 9px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
     }
 
     .badge {
@@ -156,42 +156,72 @@
     .badge.tilted     { border-color: var(--danger); color: var(--danger); }
     .badge.panic      { border-color: var(--danger); background: rgba(217, 83, 79, 0.16); color: #ff8a86; }
     .badge.stress     { border-color: var(--warn); color: var(--warn); }
+    .badge.trivial    { border-color: var(--muted); color: var(--muted); }
+    .badge.routine    { border-color: var(--border); color: var(--text); }
+    .badge.complex    { border-color: var(--warn); color: var(--warn); }
+    .badge.critical   { border-color: var(--danger); background: rgba(217, 83, 79, 0.14); color: #ff8a86; }
 
+    .elo-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .elo-badge { font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--accent); }
+    .elo-cal { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
     .elo-tier { font-size: 12px; color: var(--muted); }
     input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 6px 0 10px; }
 
     .controls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-    .controls-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .controls-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 8px; }
     .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
-    .field select { width: 100%; font-size: 12px; padding: 6px 8px; }
+    .field select { width: 100%; font-size: 12px; padding: 6px 7px; }
 
-    .toggles { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .toggles { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
     .toggles label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
     .toggles input { accent-color: var(--accent); }
 
     .ctx-banner {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
-      padding: 8px 10px; font-size: 12px; margin-bottom: 10px;
+      padding: 8px 10px; font-size: 12px; margin-bottom: 9px;
     }
     .ctx-banner .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
 
-    .mood-bar-wrap {
-      display: flex; align-items: center; gap: 10px; margin: 8px 0;
-    }
+    .mood-bar-wrap { display: flex; align-items: center; gap: 10px; margin: 7px 0; }
     .mood-track {
       flex: 1; height: 8px; border-radius: 999px; position: relative;
       background: linear-gradient(90deg, var(--good) 0%, #8f9e73 35%, var(--warn) 65%, var(--danger) 100%);
+    }
+    .comp-track {
+      flex: 1; height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden;
+    }
+    .comp-fill {
+      height: 100%; width: 35%; background: var(--accent); transition: width 0.25s ease, background 0.25s ease;
     }
     .mood-needle {
       position: absolute; top: -4px; width: 4px; height: 16px; border-radius: 2px;
       background: #fff; box-shadow: 0 0 4px rgba(0, 0, 0, 0.8); transition: left 0.25s ease;
     }
 
-    .telemetry-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+    .telemetry-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 9px; }
     .stat-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
     .stat-box .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
     .stat-box .v { font-family: var(--font-mono); font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+    .insight-list { display: flex; flex-direction: column; gap: 7px; }
+    .insight-item {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px;
+      font-family: var(--font-mono); font-size: 11px;
+    }
+    .insight-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; flex-wrap: wrap;
+    }
+    .insight-move { font-size: 13px; font-weight: 700; color: var(--text); }
+    .insight-eval { color: var(--accent); font-weight: 700; }
+    .insight-wdl { display: flex; height: 5px; border-radius: 3px; overflow: hidden; margin-bottom: 4px; background: #36332f; }
+    .insight-wdl .w { background: #ede6da; }
+    .insight-wdl .d { background: #857e74; }
+    .insight-pv { color: var(--muted); word-break: break-word; line-height: 1.4; }
+    .motif-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+    .motif-chip {
+      font-size: 10px; padding: 1px 6px; border-radius: 4px; background: rgba(200, 138, 59, 0.14);
+      border: 1px solid rgba(200, 138, 59, 0.35); color: #e2be8a;
+    }
 
     .cand-list { display: flex; flex-direction: column; gap: 6px; }
     .cand-row {
@@ -210,7 +240,7 @@
     .elo-mini .hdr { display: flex; justify-content: space-between; color: var(--accent); font-weight: 700; margin-bottom: 3px; }
 
     .moves-box {
-      max-height: 95px; overflow-y: auto; background: var(--surface-2); border: 1px solid var(--border);
+      max-height: 90px; overflow-y: auto; background: var(--surface-2); border: 1px solid var(--border);
       border-radius: 6px; padding: 7px 10px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6;
     }
     .fen-row { display: flex; gap: 6px; margin-top: 8px; }
@@ -227,14 +257,15 @@
     @media (max-width: 980px) {
       main { grid-template-columns: 1fr; padding: 14px; }
       .board-stage { justify-content: center; }
+      .controls-grid-4 { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <h1>ViatoEngine V2</h1>
-      <span>Human Neural WASM · Strategy Layer · Mood/Tilt · Time Pressure · 0% Stockfish</span>
+      <h1>ViatoEngine V3 <span style="color:var(--accent)">(Stage 1)</span></h1>
+      <span>Human Neural WASM · Elo 1000–3000 · Depth-Adaptive · Multi-PV Insight · 0% Stockfish</span>
     </div>
     <div class="status-pill" id="engineStatus">Loading WASM...</div>
   </header>
@@ -255,7 +286,7 @@
           <button class="primary" id="btnNew">New Game</button>
           <button id="btnUndo">Undo</button>
           <button id="btnFlip">Flip Board</button>
-          <button id="btnHint">Ask Engine Move</button>
+          <button id="btnHint">Analyze / Move</button>
           <button id="btnAuto">Auto-Play: Off</button>
         </div>
       </div>
@@ -263,12 +294,23 @@
 
     <aside class="sidebar">
       <div class="card">
-        <h2>Engine Profile <span class="badge" id="bookTag">V2 READY</span></h2>
-        <div class="elo-badge" id="eloDisplay">1800 Elo</div>
-        <div class="elo-tier" id="eloTier">Strong Club · Context Strategy + Mood + PUCT</div>
-        <input type="range" id="eloSlider" min="1000" max="2500" step="25" value="1800" />
+        <h2>Engine Profile <span class="badge" id="bookTag">V3 READY</span></h2>
+        <div class="elo-row">
+          <div class="elo-badge" id="eloDisplay">1900 Elo</div>
+          <div class="elo-cal" id="eloCal">Internal: 1900 (Lichess)</div>
+        </div>
+        <div class="elo-tier" id="eloTier">Strong Club · Depth-Adaptive + Strategy + Mood</div>
+        <input type="range" id="eloSlider" min="1000" max="3000" step="25" value="1900" />
 
-        <div class="controls-grid-3">
+        <div class="controls-grid-4">
+          <div class="field">
+            <label for="platformSelect">Platform</label>
+            <select id="platformSelect">
+              <option value="lichess" selected>Lichess</option>
+              <option value="chesscom">Chess.com</option>
+              <option value="fide">FIDE</option>
+            </select>
+          </div>
           <div class="field">
             <label for="styleSelect">Personality</label>
             <select id="styleSelect">
@@ -292,16 +334,51 @@
             <select id="sideSelect">
               <option value="w">White</option>
               <option value="b">Black</option>
-              <option value="none">Free Analysis</option>
+              <option value="none">Analysis</option>
             </select>
           </div>
         </div>
 
         <div class="toggles">
           <label><input type="checkbox" id="chkBook" checked /> Opening Book</label>
-          <label><input type="checkbox" id="chkStrategy" checked /> Strategy Layer</label>
+          <label><input type="checkbox" id="chkAdaptive" checked /> Depth-Adaptive</label>
+          <label><input type="checkbox" id="chkStrategy" checked /> Strategy</label>
           <label><input type="checkbox" id="chkMood" checked /> Mood &amp; Tilt</label>
           <label><input type="checkbox" id="chkThinkDelay" /> Think Delay</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          Depth-Adaptive &amp; TT Cache
+          <span>
+            <span class="badge routine" id="compBadge">ROUTINE</span>
+            <span class="badge" id="ttBadge">TT 0%</span>
+          </span>
+        </h2>
+        <div class="mood-bar-wrap">
+          <span style="font-size:10px;color:var(--muted)">SIMPLE</span>
+          <div class="comp-track"><div class="comp-fill" id="compFill"></div></div>
+          <span style="font-size:10px;color:var(--danger)">CRITICAL</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono)" id="compDetail">
+          Adjusts PUCT simulation budget automatically from entropy, candidate gap &amp; tactical tension.
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          Grandmaster Multi-PV Insight
+          <select id="multiPvSelect" style="padding:2px 6px;font-size:11px;">
+            <option value="1">1 Line</option>
+            <option value="2">2 Lines</option>
+            <option value="3" selected>3 Lines</option>
+            <option value="4">4 Lines</option>
+            <option value="5">5 Lines</option>
+          </select>
+        </h2>
+        <div class="insight-list" id="insightList">
+          <div style="color:var(--muted);font-size:12px;">Click "Analyze / Move" to inspect top lines, WDL bars, human playability, and detected motifs.</div>
         </div>
       </div>
 
@@ -339,7 +416,7 @@
           <span style="font-size:10px;color:var(--danger)">TILTED</span>
         </div>
         <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono)" id="moodDetail">
-          In-game tilt tracks eval drops (own blunder -> tilt, opponent blunder -> focus).
+          In-game tilt tracks eval drops (own blunder -&gt; tilt, opponent blunder -&gt; focus).
         </div>
       </div>
 
@@ -359,12 +436,12 @@
           <div class="stat-box"><div class="k">Human Clock</div><div class="v" id="stThink">—</div></div>
         </div>
         <div class="cand-list" id="candList">
-          <div style="color:var(--muted);font-size:12px;">Play a move or click "Ask Engine Move" to inspect human probabilities &amp; strategy re-ranking.</div>
+          <div style="color:var(--muted);font-size:12px;">Play a move or click "Analyze / Move" to inspect human probabilities &amp; strategy re-ranking.</div>
         </div>
       </div>
 
       <div class="card">
-        <h2>Cross-Elo Intuition (Pure ViatoNet V2) <button id="btnCompare" style="padding:3px 8px;font-size:11px;">Refresh</button></h2>
+        <h2>Cross-Elo Intuition (1050 → 2900) <button id="btnCompare" style="padding:3px 8px;font-size:11px;">Refresh</button></h2>
         <div class="cross-elo-grid" id="crossEloGrid"></div>
       </div>
 
@@ -377,10 +454,10 @@
         </div>
         <div class="presets">
           <button data-fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">Startpos</button>
+          <button data-fen="r1bq1rk1/pp2ppbp/2np1np1/6B1/3NP3/2N1BP2/PPPQ2PP/R3KB1R w KQ - 0 9">Complex Sicilian</button>
           <button data-fen="r2q1rk1/pp2pp1p/2np1np1/8/3NP3/2N1BP2/PPPQ2PP/R3K2R w KQ - 0 10">Winning +B (Simplify)</button>
           <button data-fen="r1bq1rk1/ppp2ppp/2n2n2/3pp3/3P4/2P2N2/PP3PPP/R1B1K2R w KQ - 0 10">Losing -Q (Complicate)</button>
           <button data-fen="8/5pk1/6p1/3P4/8/6P1/5P1K/8 w - - 0 40">Endgame (Activate)</button>
-          <button data-fen="r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 2 8">Semi-Slav</button>
           <button data-fen="3r2k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1">Mate in 2</button>
         </div>
       </div>
@@ -429,7 +506,13 @@
       if (elo < 1750) return "Intermediate Club · Active piece play & sharp tactics";
       if (elo < 2050) return "Strong Club · Strategy-aware simplification & plans";
       if (elo < 2300) return "Candidate Master · High precision, endgame conversion";
-      return "Master / IM Strength · Deep PUCT + human intuition";
+      if (elo < 2600) return "Master / IM / GM · Deep PUCT + positional plans";
+      return "Super-GM (2600–3000) · Maximum depth-adaptive calculation + TT cache";
+    }
+
+    function fmtCp(cp) {
+      if (Math.abs(cp) > 5000) return cp > 0 ? "+M" : "-M";
+      return (cp >= 0 ? "+" : "") + (cp / 100).toFixed(2);
     }
 
     function parseFenBoard(fen) {
@@ -463,14 +546,10 @@
       const m = psy.mood ?? psy.currentMood ?? 1.0;
       const st = psy.state || "normal";
       const tp = psy.timePressure || "normal";
-      const mb = $("moodBadge");
-      mb.textContent = `${st.toUpperCase()} ${m.toFixed(2)}`;
-      mb.className = `badge ${st}`;
-
-      const tb = $("tpBadge");
-      tb.textContent = tp === "panic" ? "<8s PANIC" : tp === "stress" ? "8-30s STRESS" : ">30s NORMAL";
-      tb.className = `badge ${tp}`;
-
+      $("moodBadge").textContent = `${st.toUpperCase()} ${m.toFixed(2)}`;
+      $("moodBadge").className = `badge ${st}`;
+      $("tpBadge").textContent = tp === "panic" ? "<8s PANIC" : tp === "stress" ? "8-30s STRESS" : ">30s NORMAL";
+      $("tpBadge").className = `badge ${tp}`;
       const pct = Math.max(0, Math.min(100, ((m - 0.60) / 1.15) * 100));
       $("moodNeedle").style.left = `calc(${pct.toFixed(1)}% - 2px)`;
       const shift = psy.shift ?? psy.lastShift ?? 0;
@@ -478,10 +557,52 @@
       $("moodDetail").textContent = `Session=${(psy.sessionMood ?? m).toFixed(2)} · Live=${m.toFixed(2)} · Shift=${shiftTxt} · Clock=${tp.toUpperCase()}`;
     }
 
+    function updateComplexityUI(comp, cache) {
+      if (!comp) return;
+      const cb = $("compBadge");
+      cb.textContent = `${comp.tier.toUpperCase()} ${(comp.score * 100).toFixed(0)}%${comp.extended ? " +EXT" : ""}`;
+      cb.className = `badge ${comp.tier}`;
+      const cf = $("compFill");
+      cf.style.width = `${Math.max(6, Math.round(comp.score * 100))}%`;
+      cf.style.background =
+        comp.tier === "critical" ? "var(--danger)" :
+        comp.tier === "complex" ? "var(--warn)" :
+        comp.tier === "trivial" ? "var(--muted)" : "var(--accent)";
+      const hitPct = cache ? (cache.hitRate * 100).toFixed(1) : "0.0";
+      $("ttBadge").textContent = `TT ${hitPct}%`;
+      $("compDetail").textContent = `${comp.reason} | budget=${comp.baseNodes}n × ${comp.budgetMultiplier.toFixed(2)} | TT ${cache ? `${cache.ttHits}/${cache.ttProbes} (${cache.nnEvals} NN)` : "—"}`;
+    }
+
+    function renderInsights(insights) {
+      const box = $("insightList");
+      const lines = insights && insights.lines ? insights.lines : [];
+      if (!lines.length) {
+        box.innerHTML = `<div style="color:var(--muted);font-size:12px;">No insight lines available.</div>`;
+        return;
+      }
+      box.innerHTML = lines.map((l) => {
+        const w = (l.wdl[0] * 100).toFixed(1);
+        const d = (l.wdl[1] * 100).toFixed(1);
+        const loss = (l.wdl[2] * 100).toFixed(1);
+        const motifs = (l.motifs || []).slice(0, 4).map((m) => `<span class="motif-chip">${m.replace(/_/g, " ")}</span>`).join("");
+        const pvTxt = (l.pvSan || [l.san]).join(" ");
+        return `
+          <div class="insight-item">
+            <div class="insight-top">
+              <span><span class="insight-move">#${l.rank} ${l.san}</span> <span class="insight-eval">${fmtCp(l.evalCp)}</span></span>
+              <span style="color:var(--muted)">W:${w}% D:${d}% L:${loss}% · Human:${Math.round(l.humanProb * 100)}%</span>
+            </div>
+            <div class="insight-wdl"><div class="w" style="width:${w}%"></div><div class="d" style="width:${d}%"></div></div>
+            <div class="insight-pv">${pvTxt}</div>
+            ${motifs ? `<div class="motif-row">${motifs}</div>` : ""}
+          </div>`;
+      }).join("");
+    }
+
     function renderCrossElo() {
       if (!engine) return;
       const grid = $("crossEloGrid");
-      const elos = [1050, 1550, 2050, 2500];
+      const elos = [1050, 1750, 2400, 2900];
       grid.innerHTML = elos.map((e) => {
         const p = engine.inspectPolicy({ elo: e });
         const top = p.moves.slice(0, 3).map((m) => `${m.san} ${Math.round(m.prob * 100)}%`).join(" · ");
@@ -495,11 +616,14 @@
       $("stDepth").textContent = res.depth || 1;
       $("stCompute").textContent = res.computeMs.toFixed(1) + "ms";
       $("stThink").textContent = (res.thinkTimeMs / 1000).toFixed(1) + "s";
-      $("bookTag").textContent = res.fromBook ? "BOOK HIT" : (res.psychology?.panicMode ? "PANIC MODE" : "PUCT V2");
+      $("bookTag").textContent = res.fromBook ? "BOOK HIT" : (res.psychology?.panicMode ? "PANIC MODE" : "PUCT V3");
       $("lastMoveTag").textContent = res.san ? `→ ${res.san}` : "";
+      $("eloCal").textContent = `Internal: ${res.internalElo} (${res.platform})`;
 
       updateEvalBar(res.wdl, res.evalCp, turnBeforeMove);
       updateMoodUI(res.psychology);
+      updateComplexityUI(res.complexity, res.cache);
+      renderInsights(res.insights);
 
       if (res.strategy) {
         const sb = $("stratBadge");
@@ -606,7 +730,7 @@
         $("btnAuto").textContent = "Auto-Play: Off";
       } else {
         $("engineStatus").textContent = busy
-          ? `Viato V2 (${$("eloSlider").value}) thinking...`
+          ? `Viato V3 (${$("eloSlider").value}) analyzing...`
           : `${turn === "w" ? "White" : "Black"} to move · ${legalMoves.length} legal moves`;
       }
       renderMoves();
@@ -671,15 +795,18 @@
       const elo = Number($("eloSlider").value);
       const style = $("styleSelect").value;
       const timeControl = $("tcSelect").value;
+      const platform = $("platformSelect").value;
       const useBook = $("chkBook").checked;
+      const enableAdaptive = $("chkAdaptive").checked;
       const enableStrategy = $("chkStrategy").checked;
       const enableMood = $("chkMood").checked;
+      const multiPv = Number($("multiPvSelect").value);
       const timeLeftMs = Number($("clockPreset").value);
       const turnBefore = engine.getFen().split(" ")[1];
 
       const res = engine.think({
-        elo, style, timeControl, useBook, enableStrategy, enableMood,
-        timeLeftMs, incMs: 2000,
+        elo, style, timeControl, platform, useBook, enableAdaptive,
+        enableStrategy, enableMood, multiPv, timeLeftMs, incMs: 2000,
       });
       renderInspector(res, turnBefore);
 
@@ -689,7 +816,8 @@
       }
 
       busy = false;
-      if (res.uci) applyMove(res.uci, res.san);
+      if ($("sideSelect").value !== "none" && res.uci) applyMove(res.uci, res.san);
+      else renderBoard();
       if (autoPlay && !engine.getGameStatus().isOver) setTimeout(runEngineMove, 180);
     }
 
@@ -716,12 +844,17 @@
     }
 
     async function boot() {
-      engine = await window.ViatoEngine.create({ elo: 1800, mood: 1.0 });
+      engine = await window.ViatoEngine.create({ elo: 1900, platform: "lichess", mood: 1.0, multiPv: 3 });
       $("eloSlider").addEventListener("input", (e) => {
         const v = Number(e.target.value);
         $("eloDisplay").textContent = `${v} Elo`;
         $("eloTier").textContent = eloLabel(v);
+        $("eloCal").textContent = `Platform: ${$("platformSelect").value}`;
         engine.setElo(v);
+      });
+      $("platformSelect").addEventListener("change", (e) => {
+        engine.setPlatform(e.target.value);
+        $("eloCal").textContent = `Platform: ${e.target.value} (applies on search)`;
       });
       $("moodPreset").addEventListener("change", (e) => {
         const v = e.target.value;
