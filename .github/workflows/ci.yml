@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run WASM, Strategy, Mood, Panic & UCI verification suite
+        run: npm test
+
+      - name: Verify Perft move generator (C11)
+        run: |
+          cc -O3 tests/test_perft.c -o test_perft
+          ./test_perft
+
+      - name: Run developer examples
+        run: |
+          npm run example:basic
+          npm run example:game

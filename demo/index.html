@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViatoEngine V2 — Human Neural Chess Engine (Strategy + Mood + Panic)</title>
+  <style>
+    :root {
+      --bg: #161512;
+      --surface: #201e1a;
+      --surface-2: #292622;
+      --border: #36322c;
+      --text: #ece7df;
+      --muted: #9f988d;
+      --accent: #c88a3b;
+      --sq-light: #ecdab9;
+      --sq-dark: #b58863;
+      --sq-last-light: #f0df8a;
+      --sq-last-dark: #c9ae52;
+      --sq-sel: rgba(200, 138, 59, 0.55);
+      --good: #5fa777;
+      --warn: #d99b38;
+      --danger: #d9534f;
+      --info: #5d9cec;
+      --font-ui: "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: baseline; gap: 12px; }
+    .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+    .brand span { font-size: 12px; color: var(--muted); font-family: var(--font-mono); }
+    .status-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    main {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px 24px 36px;
+      display: grid;
+      grid-template-columns: auto minmax(380px, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    .board-stage { display: flex; gap: 12px; align-items: stretch; }
+
+    .eval-bar {
+      width: 28px;
+      background: #2b2926;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      user-select: none;
+    }
+    .eval-black { background: #36332f; transition: height 0.28s ease; }
+    .eval-draw  { background: #857e74; transition: height 0.28s ease; }
+    .eval-white { background: #ede6da; flex: 1; }
+    .eval-label {
+      position: absolute; left: 0; right: 0; text-align: center;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+      padding: 4px 0; pointer-events: none;
+    }
+    .eval-label.top { top: 2px; color: #ddd6ca; }
+    .eval-label.bot { bottom: 2px; color: #1b1916; }
+
+    .board-wrap { display: flex; flex-direction: column; gap: 10px; }
+
+    .board {
+      width: min(560px, 82vw);
+      height: min(560px, 82vw);
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      border: 2px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      user-select: none;
+      position: relative;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .sq { position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .sq.light { background: var(--sq-light); }
+    .sq.dark  { background: var(--sq-dark); }
+    .sq.last.light { background: var(--sq-last-light); }
+    .sq.last.dark  { background: var(--sq-last-dark); }
+    .sq.selected::after { content: ""; position: absolute; inset: 0; background: var(--sq-sel); pointer-events: none; }
+    .sq .coord-file, .sq .coord-rank {
+      position: absolute; font-size: 10px; font-weight: 700; font-family: var(--font-mono); opacity: 0.7; pointer-events: none;
+    }
+    .sq.light .coord-file, .sq.light .coord-rank { color: #7e5838; }
+    .sq.dark .coord-file, .sq.dark .coord-rank { color: #f0dfc2; }
+    .sq .coord-file { right: 3px; bottom: 2px; }
+    .sq .coord-rank { left: 3px; top: 2px; }
+    .sq .hint-dot { width: 28%; height: 28%; border-radius: 50%; background: rgba(24, 21, 18, 0.28); pointer-events: none; z-index: 2; }
+    .sq .hint-ring { position: absolute; inset: 6%; border-radius: 50%; border: 4px solid rgba(24, 21, 18, 0.32); pointer-events: none; z-index: 2; }
+    .piece-svg { width: 86%; height: 86%; z-index: 1; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25)); }
+
+    .board-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    button, select, input[type="text"] {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 11px; font-family: var(--font-ui); font-size: 13px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #17130e; border-color: var(--accent); font-weight: 600; }
+    button.primary:hover { filter: brightness(1.08); }
+    input[type="text"] { cursor: text; font-family: var(--font-mono); font-size: 12px; }
+
+    .sidebar { display: flex; flex-direction: column; gap: 12px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 13px 15px; }
+    .card h2 {
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted);
+      margin-bottom: 9px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+
+    .badge {
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 2px 8px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    }
+    .badge.simplify   { border-color: var(--good); color: var(--good); }
+    .badge.complicate { border-color: var(--danger); color: var(--danger); }
+    .badge.endgame    { border-color: var(--info); color: var(--info); }
+    .badge.focused    { border-color: var(--good); color: var(--good); }
+    .badge.normal     { border-color: var(--border); color: var(--text); }
+    .badge.distracted { border-color: var(--warn); color: var(--warn); }
+    .badge.tilted     { border-color: var(--danger); color: var(--danger); }
+    .badge.panic      { border-color: var(--danger); background: rgba(217, 83, 79, 0.16); color: #ff8a86; }
+    .badge.stress     { border-color: var(--warn); color: var(--warn); }
+
+    .elo-badge { font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--accent); }
+    .elo-tier { font-size: 12px; color: var(--muted); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; margin: 6px 0 10px; }
+
+    .controls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .controls-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .field select { width: 100%; font-size: 12px; padding: 6px 8px; }
+
+    .toggles { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .toggles label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+    .toggles input { accent-color: var(--accent); }
+
+    .ctx-banner {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 10px; font-size: 12px; margin-bottom: 10px;
+    }
+    .ctx-banner .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+    .mood-bar-wrap {
+      display: flex; align-items: center; gap: 10px; margin: 8px 0;
+    }
+    .mood-track {
+      flex: 1; height: 8px; border-radius: 999px; position: relative;
+      background: linear-gradient(90deg, var(--good) 0%, #8f9e73 35%, var(--warn) 65%, var(--danger) 100%);
+    }
+    .mood-needle {
+      position: absolute; top: -4px; width: 4px; height: 16px; border-radius: 2px;
+      background: #fff; box-shadow: 0 0 4px rgba(0, 0, 0, 0.8); transition: left 0.25s ease;
+    }
+
+    .telemetry-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+    .stat-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+    .stat-box .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .stat-box .v { font-family: var(--font-mono); font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+    .cand-list { display: flex; flex-direction: column; gap: 6px; }
+    .cand-row {
+      display: grid; grid-template-columns: 54px 1fr 158px; align-items: center; gap: 8px;
+      font-family: var(--font-mono); font-size: 12px;
+    }
+    .cand-san { font-weight: 700; color: var(--text); }
+    .cand-bar-bg { height: 14px; background: var(--surface-2); border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
+    .cand-bar-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+    .cand-meta { text-align: right; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .tag-up { color: var(--good); font-weight: 700; }
+    .tag-dn { color: var(--danger); font-weight: 700; }
+
+    .cross-elo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+    .elo-mini { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-family: var(--font-mono); font-size: 11px; }
+    .elo-mini .hdr { display: flex; justify-content: space-between; color: var(--accent); font-weight: 700; margin-bottom: 3px; }
+
+    .moves-box {
+      max-height: 95px; overflow-y: auto; background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 10px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6;
+    }
+    .fen-row { display: flex; gap: 6px; margin-top: 8px; }
+    .fen-row input { flex: 1; }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .presets button { font-size: 11px; padding: 4px 8px; }
+
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); display: none; align-items: center; justify-content: center; z-index: 50; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; text-align: center; }
+    .promo-choices { display: flex; gap: 10px; margin-top: 12px; }
+    .promo-choices button { width: 60px; height: 60px; padding: 6px; display: flex; align-items: center; justify-content: center; }
+
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; padding: 14px; }
+      .board-stage { justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>ViatoEngine V2</h1>
+      <span>Human Neural WASM · Strategy Layer · Mood/Tilt · Time Pressure · 0% Stockfish</span>
+    </div>
+    <div class="status-pill" id="engineStatus">Loading WASM...</div>
+  </header>
+
+  <main>
+    <section class="board-stage">
+      <div class="eval-bar" title="WDL Evaluation (White / Draw / Black)">
+        <div class="eval-black" id="evalBlack" style="height:35%"></div>
+        <div class="eval-draw" id="evalDraw" style="height:30%"></div>
+        <div class="eval-white"></div>
+        <div class="eval-label top" id="evalTop"></div>
+        <div class="eval-label bot" id="evalBot">0.0</div>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board" id="board"></div>
+        <div class="board-actions">
+          <button class="primary" id="btnNew">New Game</button>
+          <button id="btnUndo">Undo</button>
+          <button id="btnFlip">Flip Board</button>
+          <button id="btnHint">Ask Engine Move</button>
+          <button id="btnAuto">Auto-Play: Off</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="card">
+        <h2>Engine Profile <span class="badge" id="bookTag">V2 READY</span></h2>
+        <div class="elo-badge" id="eloDisplay">1800 Elo</div>
+        <div class="elo-tier" id="eloTier">Strong Club · Context Strategy + Mood + PUCT</div>
+        <input type="range" id="eloSlider" min="1000" max="2500" step="25" value="1800" />
+
+        <div class="controls-grid-3">
+          <div class="field">
+            <label for="styleSelect">Personality</label>
+            <select id="styleSelect">
+              <option value="balanced">Balanced</option>
+              <option value="aggressive">Aggressive</option>
+              <option value="solid">Solid</option>
+              <option value="tactical">Tactical</option>
+              <option value="positional">Positional</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="tcSelect">Time Control</label>
+            <select id="tcSelect">
+              <option value="bullet">Bullet</option>
+              <option value="blitz" selected>Blitz</option>
+              <option value="rapid">Rapid</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sideSelect">You Play</label>
+            <select id="sideSelect">
+              <option value="w">White</option>
+              <option value="b">Black</option>
+              <option value="none">Free Analysis</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="toggles">
+          <label><input type="checkbox" id="chkBook" checked /> Opening Book</label>
+          <label><input type="checkbox" id="chkStrategy" checked /> Strategy Layer</label>
+          <label><input type="checkbox" id="chkMood" checked /> Mood &amp; Tilt</label>
+          <label><input type="checkbox" id="chkThinkDelay" /> Think Delay</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          Psychology &amp; Time Pressure
+          <span>
+            <span class="badge normal" id="moodBadge">NORMAL 1.00</span>
+            <span class="badge normal" id="tpBadge">&gt;30s NORMAL</span>
+          </span>
+        </h2>
+        <div class="controls-grid">
+          <div class="field">
+            <label for="moodPreset">Session Mood</label>
+            <select id="moodPreset">
+              <option value="1.00" selected>Normal (1.00)</option>
+              <option value="0.75">Focused (0.75)</option>
+              <option value="1.22">Distracted (1.22)</option>
+              <option value="1.48">Tilted (1.48)</option>
+              <option value="random">Random Session Mood</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="clockPreset">Simulated Clock Left</label>
+            <select id="clockPreset">
+              <option value="180000" selected>3:00 (Normal &gt;30s)</option>
+              <option value="15000">0:15 (Stress 8-30s)</option>
+              <option value="4500">0:04.5 (Panic &lt;8s)</option>
+            </select>
+          </div>
+        </div>
+        <div class="mood-bar-wrap">
+          <span style="font-size:10px;color:var(--good)">FOCUSED</span>
+          <div class="mood-track"><div class="mood-needle" id="moodNeedle" style="left:35%"></div></div>
+          <span style="font-size:10px;color:var(--danger)">TILTED</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono)" id="moodDetail">
+          In-game tilt tracks eval drops (own blunder -> tilt, opponent blunder -> focus).
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          Strategy Layer &amp; Candidate Inspector
+          <span class="badge" id="stratBadge">NEUTRAL</span>
+        </h2>
+        <div class="ctx-banner" id="stratBanner">
+          <div><strong id="stratTitle">Balanced Position</strong> <span id="lastMoveTag" style="color:var(--accent);font-family:var(--font-mono)"></span></div>
+          <div class="sub" id="stratReason">Re-ranks candidate moves for Winning (Simplify), Losing (Complicate), and Endgame (King Activation &amp; Push).</div>
+        </div>
+        <div class="telemetry-grid">
+          <div class="stat-box"><div class="k">Nodes</div><div class="v" id="stNodes">—</div></div>
+          <div class="stat-box"><div class="k">Depth</div><div class="v" id="stDepth">—</div></div>
+          <div class="stat-box"><div class="k">WASM Time</div><div class="v" id="stCompute">—</div></div>
+          <div class="stat-box"><div class="k">Human Clock</div><div class="v" id="stThink">—</div></div>
+        </div>
+        <div class="cand-list" id="candList">
+          <div style="color:var(--muted);font-size:12px;">Play a move or click "Ask Engine Move" to inspect human probabilities &amp; strategy re-ranking.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Cross-Elo Intuition (Pure ViatoNet V2) <button id="btnCompare" style="padding:3px 8px;font-size:11px;">Refresh</button></h2>
+        <div class="cross-elo-grid" id="crossEloGrid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Notation, FEN &amp; Scenario Presets</h2>
+        <div class="moves-box" id="movesBox">Start position</div>
+        <div class="fen-row">
+          <input type="text" id="fenInput" spellcheck="false" />
+          <button id="btnLoadFen">Load FEN</button>
+        </div>
+        <div class="presets">
+          <button data-fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">Startpos</button>
+          <button data-fen="r2q1rk1/pp2pp1p/2np1np1/8/3NP3/2N1BP2/PPPQ2PP/R3K2R w KQ - 0 10">Winning +B (Simplify)</button>
+          <button data-fen="r1bq1rk1/ppp2ppp/2n2n2/3pp3/3P4/2P2N2/PP3PPP/R1B1K2R w KQ - 0 10">Losing -Q (Complicate)</button>
+          <button data-fen="8/5pk1/6p1/3P4/8/6P1/5P1K/8 w - - 0 40">Endgame (Activate)</button>
+          <button data-fen="r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 2 8">Semi-Slav</button>
+          <button data-fen="3r2k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1">Mate in 2</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="modal-backdrop" id="promoModal">
+    <div class="modal">
+      <div style="font-weight:600;">Choose Promotion Piece</div>
+      <div class="promo-choices" id="promoChoices"></div>
+    </div>
+  </div>
+
+  <script src="../dist/viato-standalone.js"></script>
+  <script>
+    const PIECE_SVG = {
+      K: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" fill="none"/></g></svg>',
+      Q: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="14" cy="9" r="2.5"/><circle cx="22.5" cy="8" r="2.5"/><circle cx="31" cy="9" r="2.5"/><circle cx="39" cy="12" r="2.5"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>',
+      R: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/></g></svg>',
+      B: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.35.49-2.32.47-3-.5 1.35-1.46 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/><path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" fill="none"/></g></svg>',
+      N: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/><circle cx="15" cy="15.5" r="1" fill="#181512"/></g></svg>',
+      P: '<svg viewBox="0 0 45 45" class="piece-svg"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#181512" stroke-width="1.6" stroke-linecap="round"/></svg>',
+      k: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" stroke="#1c1917" stroke-width="2.4"/><path d="M22.5 11.63V6M20 8h5"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" fill="none"/></g></svg>',
+      q: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="14" cy="9" r="2.5"/><circle cx="22.5" cy="8" r="2.5"/><circle cx="31" cy="9" r="2.5"/><circle cx="39" cy="12" r="2.5"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>',
+      r: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z"/><path d="M14 29.5v-13h17v13H14zM14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z"/></g></svg>',
+      b: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.35.49-2.32.47-3-.5 1.35-1.46 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/><path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" fill="none"/></g></svg>',
+      n: '<svg viewBox="0 0 45 45" class="piece-svg"><g fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3"/><circle cx="15" cy="15.5" r="1" fill="#f0eae0"/></g></svg>',
+      p: '<svg viewBox="0 0 45 45" class="piece-svg"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1c1917" stroke="#f0eae0" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    };
+
+    const FILES = "abcdefgh";
+    let engine = null;
+    let startFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    let moveHistory = [];
+    let legalMoves = [];
+    let selectedSq = null;
+    let flipped = false;
+    let busy = false;
+    let autoPlay = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function eloLabel(elo) {
+      if (elo < 1200) return "Beginner · Opening ideas, frequent tactical misses";
+      if (elo < 1450) return "Casual Club · Solid basics, occasional oversights";
+      if (elo < 1750) return "Intermediate Club · Active piece play & sharp tactics";
+      if (elo < 2050) return "Strong Club · Strategy-aware simplification & plans";
+      if (elo < 2300) return "Candidate Master · High precision, endgame conversion";
+      return "Master / IM Strength · Deep PUCT + human intuition";
+    }
+
+    function parseFenBoard(fen) {
+      const [placement, turn] = fen.split(" ");
+      const map = {};
+      const ranks = placement.split("/");
+      for (let r = 0; r < 8; r++) {
+        let f = 0;
+        for (const ch of ranks[r]) {
+          if (ch >= "1" && ch <= "8") f += Number(ch);
+          else { map[FILES[f] + (8 - r)] = ch; f++; }
+        }
+      }
+      return { map, turn };
+    }
+
+    function updateEvalBar(wdl, evalCp, turn) {
+      const wWin = turn === "w" ? wdl[0] : wdl[2];
+      const draw = wdl[1];
+      const bWin = turn === "w" ? wdl[2] : wdl[0];
+      const whiteCp = turn === "w" ? evalCp : -evalCp;
+      $("evalBlack").style.height = (bWin * 100).toFixed(1) + "%";
+      $("evalDraw").style.height = (draw * 100).toFixed(1) + "%";
+      const txt = Math.abs(whiteCp) > 5000 ? (whiteCp > 0 ? "+M" : "-M") : ((whiteCp >= 0 ? "+" : "") + (whiteCp / 100).toFixed(1));
+      $("evalTop").textContent = whiteCp < 0 ? txt : "";
+      $("evalBot").textContent = whiteCp >= 0 ? txt : "";
+    }
+
+    function updateMoodUI(psy) {
+      if (!psy) return;
+      const m = psy.mood ?? psy.currentMood ?? 1.0;
+      const st = psy.state || "normal";
+      const tp = psy.timePressure || "normal";
+      const mb = $("moodBadge");
+      mb.textContent = `${st.toUpperCase()} ${m.toFixed(2)}`;
+      mb.className = `badge ${st}`;
+
+      const tb = $("tpBadge");
+      tb.textContent = tp === "panic" ? "<8s PANIC" : tp === "stress" ? "8-30s STRESS" : ">30s NORMAL";
+      tb.className = `badge ${tp}`;
+
+      const pct = Math.max(0, Math.min(100, ((m - 0.60) / 1.15) * 100));
+      $("moodNeedle").style.left = `calc(${pct.toFixed(1)}% - 2px)`;
+      const shift = psy.shift ?? psy.lastShift ?? 0;
+      const shiftTxt = shift > 0.01 ? `+${shift.toFixed(2)} (tilting)` : shift < -0.01 ? `${shift.toFixed(2)} (focusing)` : "0.00 (steady)";
+      $("moodDetail").textContent = `Session=${(psy.sessionMood ?? m).toFixed(2)} · Live=${m.toFixed(2)} · Shift=${shiftTxt} · Clock=${tp.toUpperCase()}`;
+    }
+
+    function renderCrossElo() {
+      if (!engine) return;
+      const grid = $("crossEloGrid");
+      const elos = [1050, 1550, 2050, 2500];
+      grid.innerHTML = elos.map((e) => {
+        const p = engine.inspectPolicy({ elo: e });
+        const top = p.moves.slice(0, 3).map((m) => `${m.san} ${Math.round(m.prob * 100)}%`).join(" · ");
+        return `<div class="elo-mini"><div class="hdr"><span>Elo ${e}</span><span>${p.evalCp >= 0 ? "+" : ""}${(p.evalCp / 100).toFixed(1)}</span></div><div>${top || "—"}</div></div>`;
+      }).join("");
+    }
+
+    function renderInspector(res, turnBeforeMove) {
+      if (!res) return;
+      $("stNodes").textContent = res.nodes;
+      $("stDepth").textContent = res.depth || 1;
+      $("stCompute").textContent = res.computeMs.toFixed(1) + "ms";
+      $("stThink").textContent = (res.thinkTimeMs / 1000).toFixed(1) + "s";
+      $("bookTag").textContent = res.fromBook ? "BOOK HIT" : (res.psychology?.panicMode ? "PANIC MODE" : "PUCT V2");
+      $("lastMoveTag").textContent = res.san ? `→ ${res.san}` : "";
+
+      updateEvalBar(res.wdl, res.evalCp, turnBeforeMove);
+      updateMoodUI(res.psychology);
+
+      if (res.strategy) {
+        const sb = $("stratBadge");
+        sb.textContent = res.strategy.mode.toUpperCase();
+        sb.className = `badge ${res.strategy.mode}`;
+        $("stratTitle").textContent =
+          res.strategy.mode === "simplify" ? "Winning → Simplify" :
+          res.strategy.mode === "complicate" ? "Losing → Complicate" :
+          res.strategy.mode === "endgame" ? "Endgame → Activate & Push" :
+          "Balanced Position";
+        const extra = (res.strategy.promoted || res.strategy.demoted)
+          ? ` (↑ ${res.strategy.promoted || "—"} | ↓ ${res.strategy.demoted || "—"})`
+          : "";
+        $("stratReason").textContent = res.strategy.reason + extra;
+      }
+
+      const list = $("candList");
+      list.innerHTML = res.candidates.slice(0, 6).map((c) => {
+        const pct = Math.round(c.prob * 100);
+        const priorPct = Math.round(c.prior * 100);
+        const badge = c.tag === "promoted"
+          ? `<span class="tag-up">↑#${c.rankBefore}→#${c.rankAfter}</span>`
+          : c.tag === "demoted"
+            ? `<span class="tag-dn">↓#${c.rankBefore}→#${c.rankAfter}</span>`
+            : `P:${priorPct}%`;
+        return `
+          <div class="cand-row">
+            <span class="cand-san">${c.san}</span>
+            <div class="cand-bar-bg"><div class="cand-bar-fill" style="width:${Math.max(2, pct)}%"></div></div>
+            <span class="cand-meta">${pct}% · ${badge} · V:${c.visits}</span>
+          </div>`;
+      }).join("");
+    }
+
+    function renderMoves() {
+      const box = $("movesBox");
+      if (moveHistory.length === 0) { box.textContent = "Start position"; return; }
+      let html = "";
+      for (let i = 0; i < moveHistory.length; i += 2) {
+        const num = Math.floor(i / 2) + 1;
+        html += `<span style="color:var(--muted)">${num}.</span> ${moveHistory[i]?.san || ""} ${moveHistory[i + 1]?.san || ""}  `;
+      }
+      box.innerHTML = html;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderBoard() {
+      const fen = engine.getFen();
+      $("fenInput").value = fen;
+      const { map, turn } = parseFenBoard(fen);
+      legalMoves = engine.getLegalMoves();
+      const status = engine.getGameStatus();
+
+      const last = moveHistory[moveHistory.length - 1];
+      const lastFrom = last ? last.uci.slice(0, 2) : null;
+      const lastTo = last ? last.uci.slice(2, 4) : null;
+
+      const targets = new Map();
+      if (selectedSq) {
+        for (const m of legalMoves) {
+          if (m.uci.startsWith(selectedSq)) {
+            const to = m.uci.slice(2, 4);
+            if (!targets.has(to)) targets.set(to, []);
+            targets.get(to).push(m);
+          }
+        }
+      }
+
+      const boardEl = $("board");
+      boardEl.innerHTML = "";
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const rIdx = flipped ? row : 7 - row;
+          const fIdx = flipped ? 7 - col : col;
+          const sqName = FILES[fIdx] + (rIdx + 1);
+          const isLight = (rIdx + fIdx) % 2 === 1;
+
+          const sq = document.createElement("div");
+          sq.className = "sq " + (isLight ? "light" : "dark");
+          if (sqName === lastFrom || sqName === lastTo) sq.classList.add("last");
+          if (sqName === selectedSq) sq.classList.add("selected");
+
+          if (col === 0) { const rk = document.createElement("span"); rk.className = "coord-rank"; rk.textContent = rIdx + 1; sq.appendChild(rk); }
+          if (row === 7) { const fl = document.createElement("span"); fl.className = "coord-file"; fl.textContent = FILES[fIdx]; sq.appendChild(fl); }
+
+          const piece = map[sqName];
+          if (piece && PIECE_SVG[piece]) sq.insertAdjacentHTML("beforeend", PIECE_SVG[piece]);
+          if (targets.has(sqName)) {
+            const h = document.createElement("div");
+            h.className = piece ? "hint-ring" : "hint-dot";
+            sq.appendChild(h);
+          }
+
+          sq.addEventListener("click", () => onSquareClick(sqName, piece, turn));
+          boardEl.appendChild(sq);
+        }
+      }
+
+      if (status.isOver) {
+        $("engineStatus").textContent = status.status === "checkmate"
+          ? (turn === "w" ? "Black wins by checkmate" : "White wins by checkmate")
+          : `Draw (${status.status})`;
+        autoPlay = false;
+        $("btnAuto").textContent = "Auto-Play: Off";
+      } else {
+        $("engineStatus").textContent = busy
+          ? `Viato V2 (${$("eloSlider").value}) thinking...`
+          : `${turn === "w" ? "White" : "Black"} to move · ${legalMoves.length} legal moves`;
+      }
+      renderMoves();
+    }
+
+    function applyMove(uci, san) {
+      if (!engine.move(uci)) return false;
+      moveHistory.push({ uci, san: san || uci });
+      selectedSq = null;
+      renderBoard();
+      renderCrossElo();
+      return true;
+    }
+
+    function onSquareClick(sqName, piece, turn) {
+      if (busy || engine.getGameStatus().isOver) return;
+      if (selectedSq) {
+        const matching = legalMoves.filter((m) => m.uci.startsWith(selectedSq + sqName));
+        if (matching.length === 1) {
+          applyMove(matching[0].uci, matching[0].san);
+          maybeTriggerEngine();
+          return;
+        }
+        if (matching.length > 1) { openPromoModal(matching, turn); return; }
+      }
+      if (piece) {
+        const isW = piece === piece.toUpperCase();
+        if ((turn === "w" && isW) || (turn === "b" && !isW)) {
+          selectedSq = selectedSq === sqName ? null : sqName;
+          renderBoard();
+          return;
+        }
+      }
+      selectedSq = null;
+      renderBoard();
+    }
+
+    function openPromoModal(moves, turn) {
+      const box = $("promoChoices");
+      box.innerHTML = "";
+      for (const p of ["q", "r", "b", "n"]) {
+        const mv = moves.find((m) => m.uci.endsWith(p));
+        if (!mv) continue;
+        const btn = document.createElement("button");
+        btn.innerHTML = PIECE_SVG[turn === "w" ? p.toUpperCase() : p];
+        btn.addEventListener("click", () => {
+          $("promoModal").classList.remove("open");
+          applyMove(mv.uci, mv.san);
+          maybeTriggerEngine();
+        });
+        box.appendChild(btn);
+      }
+      $("promoModal").classList.add("open");
+    }
+
+    async function runEngineMove() {
+      if (busy || !engine || engine.getGameStatus().isOver) return;
+      busy = true;
+      renderBoard();
+      await new Promise((r) => setTimeout(r, 20));
+
+      const elo = Number($("eloSlider").value);
+      const style = $("styleSelect").value;
+      const timeControl = $("tcSelect").value;
+      const useBook = $("chkBook").checked;
+      const enableStrategy = $("chkStrategy").checked;
+      const enableMood = $("chkMood").checked;
+      const timeLeftMs = Number($("clockPreset").value);
+      const turnBefore = engine.getFen().split(" ")[1];
+
+      const res = engine.think({
+        elo, style, timeControl, useBook, enableStrategy, enableMood,
+        timeLeftMs, incMs: 2000,
+      });
+      renderInspector(res, turnBefore);
+
+      if ($("chkThinkDelay").checked) {
+        const delay = Math.min(3500, Math.max(180, res.thinkTimeMs * 0.45));
+        await new Promise((r) => setTimeout(r, delay));
+      }
+
+      busy = false;
+      if (res.uci) applyMove(res.uci, res.san);
+      if (autoPlay && !engine.getGameStatus().isOver) setTimeout(runEngineMove, 180);
+    }
+
+    function maybeTriggerEngine() {
+      const userSide = $("sideSelect").value;
+      if (userSide === "none") return;
+      const turn = engine.getFen().split(" ")[1];
+      if (turn !== userSide && !engine.getGameStatus().isOver) setTimeout(runEngineMove, 120);
+    }
+
+    function loadStartFen(fen) {
+      autoPlay = false;
+      $("btnAuto").textContent = "Auto-Play: Off";
+      startFen = fen;
+      moveHistory = [];
+      selectedSq = null;
+      engine.setFen(fen);
+      const pol = engine.inspectPolicy({ elo: Number($("eloSlider").value) });
+      updateEvalBar(pol.wdl, pol.evalCp, fen.split(" ")[1]);
+      updateMoodUI({ ...engine.getMood(), timePressure: Number($("clockPreset").value) < 8000 ? "panic" : Number($("clockPreset").value) <= 30000 ? "stress" : "normal" });
+      renderBoard();
+      renderCrossElo();
+      maybeTriggerEngine();
+    }
+
+    async function boot() {
+      engine = await window.ViatoEngine.create({ elo: 1800, mood: 1.0 });
+      $("eloSlider").addEventListener("input", (e) => {
+        const v = Number(e.target.value);
+        $("eloDisplay").textContent = `${v} Elo`;
+        $("eloTier").textContent = eloLabel(v);
+        engine.setElo(v);
+      });
+      $("moodPreset").addEventListener("change", (e) => {
+        const v = e.target.value;
+        engine.setMood(v === "random" ? "random" : Number(v));
+        const tp = Number($("clockPreset").value) < 8000 ? "panic" : Number($("clockPreset").value) <= 30000 ? "stress" : "normal";
+        updateMoodUI({ ...engine.getMood(), timePressure: tp });
+      });
+      $("clockPreset").addEventListener("change", () => {
+        const ms = Number($("clockPreset").value);
+        const tp = ms < 8000 ? "panic" : ms <= 30000 ? "stress" : "normal";
+        updateMoodUI({ ...engine.getMood(), timePressure: tp });
+      });
+      $("sideSelect").addEventListener("change", () => {
+        flipped = $("sideSelect").value === "b";
+        renderBoard();
+        maybeTriggerEngine();
+      });
+      $("btnNew").addEventListener("click", () => {
+        if ($("moodPreset").value === "random") engine.setMood("random");
+        loadStartFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+      });
+      $("btnFlip").addEventListener("click", () => { flipped = !flipped; renderBoard(); });
+      $("btnHint").addEventListener("click", runEngineMove);
+      $("btnCompare").addEventListener("click", renderCrossElo);
+      $("btnAuto").addEventListener("click", () => {
+        autoPlay = !autoPlay;
+        $("btnAuto").textContent = autoPlay ? "Auto-Play: On" : "Auto-Play: Off";
+        if (autoPlay) runEngineMove();
+      });
+      $("btnUndo").addEventListener("click", () => {
+        if (busy || moveHistory.length === 0) return;
+        const popCount = $("sideSelect").value === "none" ? 1 : Math.min(2, moveHistory.length);
+        moveHistory.splice(moveHistory.length - popCount, popCount);
+        engine.setPosition(startFen, moveHistory.map((m) => m.uci));
+        selectedSq = null;
+        renderBoard();
+        renderCrossElo();
+      });
+      $("btnLoadFen").addEventListener("click", () => {
+        try { loadStartFen($("fenInput").value.trim()); }
+        catch (err) { alert(err.message); }
+      });
+      document.querySelectorAll(".presets button").forEach((b) => {
+        b.addEventListener("click", () => loadStartFen(b.dataset.fen));
+      });
+
+      loadStartFen(startFen);
+    }
+
+    boot();
+  </script>
+</body>
+</html>

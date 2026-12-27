@@ -1,0 +1,29 @@
+# Compiled native binaries & build artifacts
+*.exe
+*.out
+*.o
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.dll
+*.so
+*.dylib
+
+# Large raw datasets & intermediate training archives (regenerable via train/collect_v2_corpus.py)
+data/*.tsv
+data/train.bin
+data/train_v2.bin
+data/val.bin
+data/unseen_test_v2.bin
+data/*-v1.*
+data/*_v1.h
+data/clk_stats.json
+
+# Node / Python / OS
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.env
