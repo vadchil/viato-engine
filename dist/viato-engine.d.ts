@@ -161,6 +161,7 @@ export declare class ViatoEngine {
   bookLoaded: boolean;
   isV2: boolean;
   isV3: boolean;
+  hasV3Weights: boolean;
   elo: number;
   style: ViatoStyle | number;
   timeControl: ViatoTimeControl | number;

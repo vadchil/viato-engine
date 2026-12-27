@@ -119,6 +119,7 @@ export class ViatoEngine {
     this.bookLoaded = (initFlags & 2) !== 0;
     this.isV2 = (initFlags & 4) !== 0;
     this.isV3 = (initFlags & 8) !== 0;
+    this.hasV3Weights = (initFlags & 16) !== 0;
 
     this.elo = typeof defaults.elo === "number" ? Math.max(1000, Math.min(3000, Math.round(defaults.elo))) : 1600;
     this.style = defaults.style || "balanced";
@@ -222,7 +223,10 @@ export class ViatoEngine {
     }
     new Uint8Array(this._mem.buffer, this._uploadPtr, bytes.length).set(bytes);
     const ok = this._ex.viato_load_custom_weights(bytes.length) === 1;
-    if (ok) this.netLoaded = true;
+    if (ok) {
+      this.netLoaded = true;
+      this.hasV3Weights = this._ex.viato_has_v3_weights ? this._ex.viato_has_v3_weights() === 1 : false;
+    }
     return ok;
   }
 

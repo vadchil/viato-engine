@@ -37,11 +37,12 @@ static Board            g_board;
 static int              g_initialized = 0;
 
 #define IO_BUF_SIZE     49152
-#define UPLOAD_BUF_SIZE (6 * 1024 * 1024) // Up to 6 MB for V3 INT8 Transformer weights
+#define UPLOAD_BUF_SIZE V3_MAX_WEIGHT_BYTES // Up to 8 MiB for V3 INT8 Transformer weights (~5.82 MiB + headroom)
 
 static char    g_in_buf[IO_BUF_SIZE];
 static char    g_out_buf[IO_BUF_SIZE];
-static uint8_t g_upload_buf[UPLOAD_BUF_SIZE];
+static uint8_t g_upload_buf[UPLOAD_BUF_SIZE] __attribute__((aligned(16)));
+static uint8_t g_v3_weights_blob[V3_MAX_WEIGHT_BYTES] __attribute__((aligned(16)));
 
 typedef struct {
     char *buf;
@@ -121,6 +122,8 @@ static void ensure_init(void) {
     g_state.rng = 0x564941544F563300ULL;
     g_state.history_len = 0;
     g_state.net_loaded = net_load_from_memory(&g_state.net, VIATO_WEIGHTS_DATA, VIATO_WEIGHTS_DATA_LEN);
+    g_state.v3_loaded = 0;
+    g_state.has_prev_piece = 0;
     g_state.book_loaded = book_init_from_memory(&g_state.book, VIATO_BOOK_DATA, VIATO_BOOK_DATA_LEN);
     mood_init(&g_state.mood, 1.0f);
     tt_new_search(&g_state.tt);
@@ -131,8 +134,13 @@ static void ensure_init(void) {
 
 VIATO_EXPORT int viato_init(void) {
     ensure_init();
-    // bit 0: netLoaded, bit 1: bookLoaded, bit 2: V2 API, bit 3: V3 API (1000-3000 + Adaptive + TT + MultiPV)
-    return (g_state.net_loaded ? 1 : 0) | (g_state.book_loaded ? 2 : 0) | 4 | 8;
+    // bit 0: netLoaded, bit 1: bookLoaded, bit 2: V2 API, bit 3: V3 API, bit 4: V3 Transformer weights loaded
+    return (g_state.net_loaded ? 1 : 0) | (g_state.book_loaded ? 2 : 0) | 4 | 8 | (g_state.v3_loaded ? 16 : 0);
+}
+
+VIATO_EXPORT int viato_has_v3_weights(void) {
+    ensure_init();
+    return g_state.v3_loaded ? 1 : 0;
 }
 
 VIATO_EXPORT char *viato_in_ptr(void) { return g_in_buf; }
@@ -144,8 +152,25 @@ VIATO_EXPORT int   viato_upload_cap(void) { return UPLOAD_BUF_SIZE; }
 VIATO_EXPORT int viato_load_custom_weights(int byte_len) {
     ensure_init();
     if (byte_len <= 0 || byte_len > UPLOAD_BUF_SIZE) return 0;
+    if (byte_len >= (int)sizeof(ViatoV3Header)) {
+        uint64_t magic = 0;
+        memcpy(&magic, g_upload_buf, sizeof(magic));
+        if (magic == VIATO_V3_MAGIC) {
+            if (!v3_net_validate(g_upload_buf, (size_t)byte_len)) return 0;
+            memcpy(g_v3_weights_blob, g_upload_buf, (size_t)byte_len);
+            if (!v3_net_load(&g_state.net_v3, g_v3_weights_blob, (size_t)byte_len)) return 0;
+            g_state.v3_loaded = 1;
+            g_state.net_loaded = 1;
+            memset(&g_state.tt, 0, sizeof(g_state.tt));
+            return 1;
+        }
+    }
     int ok = net_load_from_memory(&g_state.net, g_upload_buf, (size_t)byte_len);
-    if (ok) g_state.net_loaded = 1;
+    if (ok) {
+        g_state.net_loaded = 1;
+        g_state.v3_loaded = 0;
+        memset(&g_state.tt, 0, sizeof(g_state.tt));
+    }
     return ok;
 }
 
@@ -179,6 +204,7 @@ VIATO_EXPORT int viato_get_mood_json(void) {
 VIATO_EXPORT int viato_new_game(void) {
     ensure_init();
     board_startpos(&g_board);
+    g_state.has_prev_piece = 0;
     g_state.history[0] = g_board.hash;
     g_state.history_len = 1;
     g_state.mood.current_mood = g_state.mood.session_mood;
@@ -192,6 +218,7 @@ VIATO_EXPORT int viato_new_game(void) {
 VIATO_EXPORT int viato_set_fen(void) {
     ensure_init();
     if (!board_from_fen(&g_board, g_in_buf)) return 0;
+    g_state.has_prev_piece = 0;
     g_state.history[0] = g_board.hash;
     g_state.history_len = 1;
     return 1;
@@ -220,6 +247,8 @@ VIATO_EXPORT int viato_apply_moves(void) {
             m = parse_san_move(&g_board, tok, legal, nl);
         }
         if (!m) return -1;
+        memcpy(g_state.prev_piece, g_board.piece, 64);
+        g_state.has_prev_piece = 1;
         board_make_move(&g_board, m);
         if (g_state.history_len < MAX_HISTORY) g_state.history[g_state.history_len++] = g_board.hash;
         applied++;
@@ -467,7 +496,7 @@ VIATO_EXPORT int viato_inspect_policy_json(int elo, float temperature) {
     Move legal[256];
     int n = gen_legal_moves(&g_board, legal);
     NetEval ev;
-    net_evaluate_ex(&g_state.net, &g_board, legal, n, (float)elo, TC_BLITZ, 0, temperature > 0.05f ? temperature : 1.0f, &ev);
+    state_eval_net(&g_state, &g_board, g_state.prev_piece, g_state.has_prev_piece, legal, n, (float)elo, TC_BLITZ, PLAT_LICHESS, 0, temperature > 0.05f ? temperature : 1.0f, &ev);
 
     int order[256];
     for (int i = 0; i < n; i++) order[i] = i;
@@ -499,6 +528,81 @@ VIATO_EXPORT int viato_inspect_policy_json(int elo, float temperature) {
         sb_str(&sb, "\",\"prob\":"); sb_float(&sb, ev.probs[idx], 4);
         sb_ch(&sb, '}');
     }
+    sb_str(&sb, "]}");
+    return sb.pos;
+}
+
+// Diagnostic parity helper for Stage 3 verification against golden_v3.json
+VIATO_EXPORT int viato_debug_v3_eval_json(float elo, int tc_class, int platform, float clk_sec) {
+    ensure_init();
+    StrBuf sb;
+    sb_init(&sb, g_out_buf, IO_BUF_SIZE);
+    V3Scratch *sc = &g_state.v3_scratch;
+    if (!g_state.v3_loaded) {
+        v3_encode_position(&g_board, g_state.prev_piece, g_state.has_prev_piece,
+                           elo, tc_class, platform, clk_sec, sc->sq_feats, sc->glob, sc->elo_rbf);
+        float sq_sum = 0.0f;
+        for (int i = 0; i < V3_NUM_SQUARES * V3_SQ_FEAT_DIM; i++) sq_sum += sc->sq_feats[i];
+        sb_str(&sb, "{\"v3Loaded\":false,\"sqSum\":"); sb_float(&sb, sq_sum, 4);
+        sb_str(&sb, ",\"gl\":[");
+        for (int i = 0; i < V3_GLOBAL_DIM; i++) { if (i) sb_ch(&sb, ','); sb_float(&sb, sc->glob[i], 5); }
+        sb_str(&sb, "]}");
+        return sb.pos;
+    }
+
+    v3_net_forward_trunk(&g_state.net_v3, sc, &g_board, g_state.prev_piece, g_state.has_prev_piece,
+                         elo, tc_class, platform, clk_sec);
+    float sq_sum = 0.0f;
+    for (int i = 0; i < V3_NUM_SQUARES * V3_SQ_FEAT_DIM; i++) sq_sum += sc->sq_feats[i];
+
+    Move legal[256];
+    int n = gen_legal_moves(&g_board, legal);
+    uint8_t from_done[64] = {0}, to_done[64] = {0};
+    int us = g_board.side;
+    int top_idx[5] = {-1, -1, -1, -1, -1};
+    float top_val[5] = {-1e30f, -1e30f, -1e30f, -1e30f, -1e30f};
+    uint8_t pair_seen[4096];
+    memset(pair_seen, 0, sizeof(pair_seen));
+    for (int i = 0; i < n; i++) {
+        int rf = rel_sq(move_from(legal[i]), us);
+        int rt = rel_sq(move_to(legal[i]), us);
+        int pidx = rf * 64 + rt;
+        if (pair_seen[pidx]) continue;
+        pair_seen[pidx] = 1;
+        if (!from_done[rf]) {
+            v3_linear_vec(&g_state.net_v3.pol_from, &sc->x[rf * V3_D_MODEL], &sc->pol_q[rf * V3_D_MODEL]);
+            v3_linear_vec(&g_state.net_v3.pol_from_bias, &sc->x[rf * V3_D_MODEL], &sc->pol_fb[rf]);
+            from_done[rf] = 1;
+        }
+        if (!to_done[rt]) {
+            v3_linear_vec(&g_state.net_v3.pol_to, &sc->x[rt * V3_D_MODEL], &sc->pol_k[rt * V3_D_MODEL]);
+            v3_linear_vec(&g_state.net_v3.pol_to_bias, &sc->x[rt * V3_D_MODEL], &sc->pol_tb[rt]);
+            to_done[rt] = 1;
+        }
+        float v = v3_dot_f32(&sc->pol_q[rf * V3_D_MODEL], &sc->pol_k[rt * V3_D_MODEL], V3_D_MODEL) * 0.0625f
+                + sc->pol_fb[rf] + sc->pol_tb[rt] + g_state.net_v3.pol_rel_bias[v3_rel_idx(rf, rt)];
+        for (int k = 0; k < 5; k++) {
+            if (v > top_val[k]) {
+                for (int s = 4; s > k; s--) { top_val[s] = top_val[s - 1]; top_idx[s] = top_idx[s - 1]; }
+                top_val[k] = v; top_idx[k] = pidx;
+                break;
+            }
+        }
+    }
+    int kcnt = 0;
+    for (int k = 0; k < 5; k++) if (top_idx[k] >= 0) kcnt++;
+
+    sb_str(&sb, "{\"v3Loaded\":true,\"sqSum\":"); sb_float(&sb, sq_sum, 4);
+    sb_str(&sb, ",\"gl\":[");
+    for (int i = 0; i < V3_GLOBAL_DIM; i++) { if (i) sb_ch(&sb, ','); sb_float(&sb, sc->glob[i], 5); }
+    sb_str(&sb, "],\"top5Idx\":[");
+    for (int k = 0; k < kcnt; k++) { if (k) sb_ch(&sb, ','); sb_int(&sb, top_idx[k]); }
+    sb_str(&sb, "],\"top5Logits\":[");
+    for (int k = 0; k < kcnt; k++) { if (k) sb_ch(&sb, ','); sb_float(&sb, top_val[k], 5); }
+    sb_str(&sb, "],\"wdlLogits\":[");
+    for (int k = 0; k < 3; k++) { if (k) sb_ch(&sb, ','); sb_float(&sb, sc->wdl_logits[k], 5); }
+    sb_str(&sb, "],\"promoLogits\":[");
+    for (int k = 0; k < 4; k++) { if (k) sb_ch(&sb, ','); sb_float(&sb, sc->promo_logits[k], 5); }
     sb_str(&sb, "]}");
     return sb.pos;
 }

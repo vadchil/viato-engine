@@ -80,6 +80,7 @@ class ViatoEngine {
     this.bookLoaded = (initFlags & 2) !== 0;
     this.isV2 = (initFlags & 4) !== 0;
     this.isV3 = (initFlags & 8) !== 0;
+    this.hasV3Weights = (initFlags & 16) !== 0;
 
     this.elo = typeof defaults.elo === "number" ? Math.max(1000, Math.min(3000, Math.round(defaults.elo))) : 1600;
     this.style = defaults.style || "balanced";

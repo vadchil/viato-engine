@@ -5,6 +5,7 @@
 #include "features.h"
 #include "book.h"
 #include "nn.h"
+#include "nn_v3.h"
 #include "strategy.h"
 #include "mood.h"
 #include "tt.h"
@@ -158,6 +159,11 @@ typedef struct {
 typedef struct {
     ViatoNet             net;
     int                  net_loaded;
+    ViatoNetV3           net_v3;
+    V3Scratch            v3_scratch;
+    int                  v3_loaded;
+    uint8_t              prev_piece[64];
+    int                  has_prev_piece;
     OpeningBook          book;
     int                  book_loaded;
     MoodState            mood;
@@ -536,13 +542,38 @@ static int estimate_human_think_ms(
     return ms < 220 ? 220 : ms;
 }
 
+static inline void state_eval_net(
+    ViatoEngineState *st,
+    const Board *b,
+    const uint8_t *prev_piece,
+    int has_prev,
+    const Move *legal,
+    int nlegal,
+    float elo,
+    int tc_class,
+    int platform,
+    int time_left_ms,
+    float temperature,
+    NetEval *out
+) {
+    if (st->v3_loaded) {
+        v3_net_evaluate(&st->net_v3, &st->v3_scratch, b, prev_piece, has_prev,
+                        legal, nlegal, elo, tc_class, platform, time_left_ms, temperature, out);
+    } else {
+        net_evaluate_ex(&st->net, b, legal, nlegal, elo, tc_class, time_left_ms, temperature, out);
+    }
+}
+
 static int expand_node(
     ViatoEngineState *st,
     int node_idx,
     const Board *b,
+    const uint8_t *prev_piece,
+    int has_prev,
     const EloProfile *prof,
     float elo,
     int tc_class,
+    int platform,
     int time_left_ms,
     int style,
     int is_root,
@@ -583,7 +614,7 @@ static int expand_node(
     if (!hit) {
         NetEval ev;
         st->tt.nn_evals++;
-        net_evaluate_ex(&st->net, b, legal, nlegal, elo, tc_class, time_left_ms, prof->prior_temp, &ev);
+        state_eval_net(st, b, prev_piece, has_prev, legal, nlegal, elo, tc_class, platform, time_left_ms, prof->prior_temp, &ev);
         if (is_root && style != STYLE_BALANCED) {
             apply_style_prior(b, legal, nlegal, style, ev.logits, ev.probs, prof->prior_temp);
         }
@@ -676,9 +707,10 @@ static void viato_search(
     if (nlegal <= 0) return;
 
     // Pre-evaluate root position for In-Game Mood Shift & Depth-Adaptive Complexity
+    float net_elo = st->v3_loaded ? requested_elo : elo;
     NetEval root_ev;
     st->tt.nn_evals++;
-    net_evaluate_ex(&st->net, root_board, legal, nlegal, elo, tc_class, cfg->time_left_ms, 1.0f, &root_ev);
+    state_eval_net(st, root_board, st->prev_piece, st->has_prev_piece, legal, nlegal, net_elo, tc_class, platform, cfg->time_left_ms, 1.0f, &root_ev);
     float pre_eval_cp = winprob_to_cp(root_ev.value);
     if (cfg->enable_mood) {
         mood_update_from_eval(&st->mood, root_board->side, pre_eval_cp);
@@ -839,7 +871,7 @@ static void viato_search(
     st->nodes[0].num_edges = 0; st->nodes[0].edge_start = 0;
 
     float root_entropy = 1.0f;
-    int root_n = expand_node(st, 0, root_board, &prof, elo, tc_class, cfg->time_left_ms, cfg->style, 1, &root_entropy);
+    int root_n = expand_node(st, 0, root_board, st->prev_piece, st->has_prev_piece, &prof, net_elo, tc_class, platform, cfg->time_left_ms, cfg->style, 1, &root_entropy);
     if (root_n <= 0) { res->best_move = legal[0]; return; }
 
     int max_depth_seen = 1;
@@ -908,6 +940,8 @@ static void viato_search(
             path_edges[depth] = best_e;
             path_hashes[depth] = b.hash;
 
+            uint8_t parent_piece[64];
+            for (int sq = 0; sq < 64; sq++) parent_piece[sq] = b.piece[sq];
             board_make_move(&b, st->edges[best_e].move);
             depth++;
             if (depth > max_depth_seen) max_depth_seen = depth;
@@ -933,7 +967,7 @@ static void viato_search(
                     else {
                         NetEval lev;
                         st->tt.nn_evals++;
-                        net_evaluate_ex(&st->net, &b, lm, 0, elo, tc_class, cfg->time_left_ms, 1.0f, &lev);
+                        state_eval_net(st, &b, parent_piece, 1, lm, 0, net_elo, tc_class, platform, cfg->time_left_ms, 1.0f, &lev);
                         v = lev.value;
                     }
                     for (int d = depth - 1; d >= 0; d--) {
@@ -950,7 +984,7 @@ static void viato_search(
                 st->nodes[child].visits = 0; st->nodes[child].num_edges = 0; st->nodes[child].edge_start = 0;
                 st->edges[best_e].child = child;
                 cur = child;
-                expand_node(st, cur, &b, &prof, elo, tc_class, cfg->time_left_ms, STYLE_BALANCED, 0, NULL);
+                expand_node(st, cur, &b, parent_piece, 1, &prof, net_elo, tc_class, platform, cfg->time_left_ms, STYLE_BALANCED, 0, NULL);
                 break;
             } else {
                 cur = st->edges[best_e].child;

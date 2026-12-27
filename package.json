@@ -28,7 +28,7 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "test": "node tests/verify_wasm.mjs && node tests/verify_v2.mjs && node tests/verify_v3.mjs",
+    "test": "node tests/verify_wasm.mjs && node tests/verify_v2.mjs && node tests/verify_v3.mjs && node tests/verify_v3_runtime.mjs",
     "benchmark": "node tests/elo_tournament.mjs",
     "uci": "node dist/viato-uci.js",
     "build:standalone": "node train/build_standalone.mjs",
