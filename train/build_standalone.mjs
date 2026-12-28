@@ -123,6 +123,7 @@ const code = `/**
       this.bookLoaded = (initFlags & 2) !== 0;
       this.isV2 = (initFlags & 4) !== 0;
       this.isV3 = (initFlags & 8) !== 0;
+      this.hasV3Weights = (initFlags & 16) !== 0;
 
       this.elo = typeof defaults.elo === "number" ? Math.max(1000, Math.min(3000, Math.round(defaults.elo))) : 1600;
       this.style = defaults.style || "balanced";
@@ -150,7 +151,15 @@ const code = `/**
     static async create(options = {}) {
       const bytes = options.wasmBytes || decodeEmbeddedWasm();
       const { instance } = await WebAssembly.instantiate(bytes, {});
-      return new ViatoEngine(instance, options);
+      const engine = new ViatoEngine(instance, options);
+      if (options.weightsBytes) {
+        if (!engine.loadCustomWeights(options.weightsBytes)) {
+          throw new Error("Invalid custom weights binary");
+        }
+      } else if (options.weightsUrl) {
+        await engine.loadWeightsFromUrl(options.weightsUrl);
+      }
+      return engine;
     }
 
     static createSync(options = {}) {
@@ -224,8 +233,35 @@ const code = `/**
       if (bytes.length > this._uploadCap) throw new Error("Weights exceed upload buffer");
       new Uint8Array(this._mem.buffer, this._uploadPtr, bytes.length).set(bytes);
       const ok = this._ex.viato_load_custom_weights(bytes.length) === 1;
-      if (ok) this.netLoaded = true;
+      if (ok) {
+        this.netLoaded = true;
+        this.hasV3Weights = this._ex.viato_has_v3_weights ? this._ex.viato_has_v3_weights() === 1 : false;
+      }
       return ok;
+    }
+
+    async loadWeightsFromUrl(weightsUrl) {
+      const isHttp =
+        (typeof weightsUrl === "string" && /^https?:\\/\\//i.test(weightsUrl)) ||
+        (weightsUrl instanceof URL && (weightsUrl.protocol === "http:" || weightsUrl.protocol === "https:"));
+      let bytes;
+      if (!isHttp && typeof process !== "undefined" && process.versions && process.versions.node && typeof require === "function") {
+        const fs = require("node:fs");
+        const { fileURLToPath } = require("node:url");
+        const filePath =
+          typeof weightsUrl === "string"
+            ? weightsUrl.startsWith("file:")
+              ? fileURLToPath(weightsUrl)
+              : weightsUrl
+            : fileURLToPath(weightsUrl);
+        bytes = fs.readFileSync(filePath);
+      } else {
+        const resp = await fetch(weightsUrl);
+        if (!resp.ok) throw new Error("Failed to fetch ViatoEngine weights (" + resp.status + ")");
+        bytes = await resp.arrayBuffer();
+      }
+      if (!this.loadCustomWeights(bytes)) throw new Error("Invalid custom weights binary");
+      return true;
     }
 
     newGame() {

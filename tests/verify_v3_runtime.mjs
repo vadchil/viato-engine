@@ -1,7 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ViatoEngine } from "../dist/viato-engine.js";
+
+const require = createRequire(import.meta.url);
+const { ViatoEngine: CjsViatoEngine } = require("../dist/viato-engine.cjs");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -209,10 +214,39 @@ const res = engine.think({ elo: 2400, platform: "chesscom", timeControl: "blitz"
 const thinkMs = (performance.now() - tThink0).toFixed(2);
 const wdlSum = res.wdl[0] + res.wdl[1] + res.wdl[2];
 check(
-  "End-to-end think() with V3 weights returns legal move & normalized WDL",
-  legal.includes(res.uci) && Math.abs(wdlSum - 1.0) < 0.02 && res.cache.nnEvals >= 2,
+  "End-to-end think() with V3 weights returns legal move, v3Weights=true & normalized WDL",
+  legal.includes(res.uci) && res.v3Weights === true && Math.abs(wdlSum - 1.0) < 0.02 && res.cache.nnEvals >= 2 && res.cache.nnEvals <= 3,
   `move=${res.san} nodes=${res.nodes} nnEvals=${res.cache.nnEvals} wdlSum=${wdlSum.toFixed(4)} time=${thinkMs}ms`
 );
+
+// V3 automatic node budget scaling (1 at 1000 Lichess Elo, panic capped at 2)
+engine.setFen("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 2 8");
+const rV3Low = engine.think({ elo: 1000, platform: "lichess", timeControl: "blitz", timeLeftMs: 120000, useBook: false, enableAdaptive: false, enableMood: false });
+const rV3Panic = engine.think({ elo: 3000, platform: "chesscom", timeControl: "bullet", timeLeftMs: 4000, useBook: false, enableAdaptive: false, enableMood: true });
+check(
+  "V3 auto node budget scales down for Transformer latency & panic cap",
+  rV3Low.complexity.baseNodes === 1 && rV3Low.nodes === 1 && rV3Low.cache.nnEvals === 2 && rV3Panic.nodes <= 2 && rV3Panic.v3Weights === true,
+  `elo1000(base=${rV3Low.complexity.baseNodes}, nodes=${rV3Low.nodes}, evals=${rV3Low.cache.nnEvals}) | panic3000(nodes=${rV3Panic.nodes})`
+);
+
+// Wrapper lazy-loading (ESM loadWeightsFromUrl / weightsUrl & CJS weightsPath)
+const tmpWeights = path.join(os.tmpdir(), `viato_v3_synth_${process.pid}.bin`);
+fs.writeFileSync(tmpWeights, blob);
+try {
+  const esmLazy = await ViatoEngine.create({ elo: 2000, weightsUrl: pathToFileURL(tmpWeights) });
+  check("ESM ViatoEngine.create({ weightsUrl }) loads VIATNET3", esmLazy.hasV3Weights === true);
+
+  const esmDeferred = await ViatoEngine.create({ elo: 2000 });
+  const v2Res = esmDeferred.think({ elo: 1000, useBook: false, enableAdaptive: false, enableMood: false, maxNodes: 8 });
+  await esmDeferred.loadWeightsFromUrl(tmpWeights);
+  check("ESM loadWeightsFromUrl upgrades V2->V3 cleanly", v2Res.v3Weights === false && esmDeferred.hasV3Weights === true);
+
+  const cjsSync = CjsViatoEngine.createSync({ elo: 2000, weightsPath: tmpWeights });
+  const cjsAsync = await CjsViatoEngine.create({ elo: 2000, weightsUrl: pathToFileURL(tmpWeights) });
+  check("CJS weightsPath (sync) & weightsUrl (async) load VIATNET3", cjsSync.hasV3Weights === true && cjsAsync.hasV3Weights === true);
+} finally {
+  fs.unlinkSync(tmpWeights);
+}
 
 // Optional golden_v3.json parity check if Colab artifacts are present in data/
 const weightsPath = path.join(ROOT, "data", "viato-v3-int8.bin");

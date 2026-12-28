@@ -14,6 +14,8 @@ self.onmessage = async (event) => {
           netLoaded: engine.netLoaded,
           bookLoaded: engine.bookLoaded,
           isV2: engine.isV2,
+          isV3: engine.isV3,
+          hasV3Weights: engine.hasV3Weights,
           mood: engine.getMood(),
           fen: engine.getFen(),
         },
@@ -53,6 +55,16 @@ self.onmessage = async (event) => {
       case "think": {
         const res = engine.think(payload);
         self.postMessage({ id, ok: true, result: { ...res, fen: engine.getFen(), status: engine.getGameStatus() } });
+        break;
+      }
+      case "loadWeights": {
+        const ok = engine.loadCustomWeights(payload.bytes || payload);
+        self.postMessage({ id, ok, result: { netLoaded: engine.netLoaded, hasV3Weights: engine.hasV3Weights } });
+        break;
+      }
+      case "loadWeightsFromUrl": {
+        await engine.loadWeightsFromUrl(payload.url || payload);
+        self.postMessage({ id, ok: true, result: { netLoaded: engine.netLoaded, hasV3Weights: engine.hasV3Weights } });
         break;
       }
       default:

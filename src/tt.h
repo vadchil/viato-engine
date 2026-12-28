@@ -6,8 +6,8 @@
 
 // Static zero-malloc Zobrist Neural Evaluation & Transposition Cache
 // Reuses ViatoNet policy/value + tactical qsearch across MCTS transpositions (2x-4x effective depth)
-#define NN_CACHE_BITS  12
-#define NN_CACHE_SIZE  (1u << NN_CACHE_BITS)  // 4,096 slots (~1.1 MB static in WASM linear memory)
+#define NN_CACHE_BITS  15
+#define NN_CACHE_SIZE  (1u << NN_CACHE_BITS)  // 32,768 slots (~7.25 MiB static in WASM linear memory)
 #define NN_CACHE_MASK  (NN_CACHE_SIZE - 1u)
 #define NN_CACHE_TOP_K 32
 

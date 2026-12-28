@@ -109,7 +109,19 @@ class ViatoEngine {
     const wasmPath = options.wasmPath || path.join(__dirname, "viato-engine.wasm");
     const bytes = options.wasmBytes || fs.readFileSync(wasmPath);
     const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new ViatoEngine(instance, options);
+    const engine = new ViatoEngine(instance, options);
+    if (options.weightsBytes) {
+      if (!engine.loadCustomWeights(options.weightsBytes)) {
+        throw new Error("Invalid custom weights binary");
+      }
+    } else if (options.weightsPath) {
+      if (!engine.loadCustomWeights(fs.readFileSync(options.weightsPath))) {
+        throw new Error(`Invalid custom weights binary: ${options.weightsPath}`);
+      }
+    } else if (options.weightsUrl) {
+      await engine.loadWeightsFromUrl(options.weightsUrl);
+    }
+    return engine;
   }
 
   static createSync(options = {}) {
@@ -117,7 +129,17 @@ class ViatoEngine {
     const bytes = options.wasmBytes || fs.readFileSync(wasmPath);
     const mod = new WebAssembly.Module(bytes);
     const instance = new WebAssembly.Instance(mod, {});
-    return new ViatoEngine(instance, options);
+    const engine = new ViatoEngine(instance, options);
+    if (options.weightsBytes) {
+      if (!engine.loadCustomWeights(options.weightsBytes)) {
+        throw new Error("Invalid custom weights binary");
+      }
+    } else if (options.weightsPath) {
+      if (!engine.loadCustomWeights(fs.readFileSync(options.weightsPath))) {
+        throw new Error(`Invalid custom weights binary: ${options.weightsPath}`);
+      }
+    }
+    return engine;
   }
 
   _writeIn(str) {
@@ -175,6 +197,47 @@ class ViatoEngine {
       return { sessionMood: 1.0, currentMood: 1.0, state: "normal", lastShift: 0, blunderStreak: 0 };
     }
     return JSON.parse(this._readOut(this._ex.viato_get_mood_json()));
+  }
+
+  loadCustomWeights(uint8Array) {
+    const bytes = uint8Array instanceof Uint8Array ? uint8Array : new Uint8Array(uint8Array);
+    if (bytes.length > this._uploadCap) {
+      throw new Error(`Weights exceed upload buffer (${this._uploadCap} bytes)`);
+    }
+    new Uint8Array(this._mem.buffer, this._uploadPtr, bytes.length).set(bytes);
+    const ok = this._ex.viato_load_custom_weights(bytes.length) === 1;
+    if (ok) {
+      this.netLoaded = true;
+      this.hasV3Weights = this._ex.viato_has_v3_weights ? this._ex.viato_has_v3_weights() === 1 : false;
+    }
+    return ok;
+  }
+
+  async loadWeightsFromUrl(weightsUrl) {
+    const isHttp =
+      (typeof weightsUrl === "string" && /^https?:\/\//i.test(weightsUrl)) ||
+      (weightsUrl instanceof URL && (weightsUrl.protocol === "http:" || weightsUrl.protocol === "https:"));
+    let bytes;
+    if (!isHttp) {
+      const { fileURLToPath } = require("node:url");
+      const filePath =
+        typeof weightsUrl === "string"
+          ? weightsUrl.startsWith("file:")
+            ? fileURLToPath(weightsUrl)
+            : weightsUrl
+          : fileURLToPath(weightsUrl);
+      bytes = fs.readFileSync(filePath);
+    } else {
+      const resp = await fetch(weightsUrl);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch ViatoEngine weights (${resp.status}): ${weightsUrl}`);
+      }
+      bytes = await resp.arrayBuffer();
+    }
+    if (!this.loadCustomWeights(bytes)) {
+      throw new Error(`Invalid custom weights binary: ${weightsUrl}`);
+    }
+    return true;
   }
 
   newGame() {

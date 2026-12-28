@@ -266,18 +266,44 @@ Evaluated on **160,000 strictly unseen turns** from **2,850 Lichess games** (`20
 
 ---
 
-## V3 Stage 1: Chess.com `141,834` Unseen Turns Baseline (Elo 1000–3000+)
+## V3 Release: ViatoNet V3 (`VIATNET3` INT8) vs V2 Baseline on Unseen Chess.com
 
-Evaluated with **ViatoNet V2** (`378.8K` params, Lichess-trained baseline) on **`141,834` strictly unseen Chess.com turns** (`1,864` games, `2026/10` & `2026/11`, `0%` Stockfish, `0%` Lichess overlap) with the recalibrated `Chess.com → Lichess` offset curve in `src/features.h`.
+Evaluated on strictly unseen Chess.com games (`1,864` games, `2026/10` & `2026/11`, `0%` Stockfish, `0%` Lichess overlap). **ViatoNet V3** is a 6-layer Pre-Norm 64-Square Chess Transformer (`d_model=256`, `8` heads, `ffn=768`, 2D relative bias `15×15`, AdaLN 10-bracket Elo `1050–3000`, `5.85M` runtime params, **`5.82 MB` / `6,100,704 B` INT8**), trained for 6 epochs on `~3.01M` combined human turns (Chess.com + Lichess V2) with `fp16+gradscaler` on Kaggle T4.
 
-| Split | Unseen Turns | Raw Top-1 / Top-3 | Calibrated Top-1 / Top-3 | Policy Loss (Raw → Cal) | Hybrid (Book+NN) |
-|---|---:|---:|---:|---:|---:|
-| **OVERALL** | **141,834** | 42.19% / 69.76% | **42.24% / 69.77%** | 1.8831 → **1.8825** | **42.39% / 69.83%** |
-| **Bullet** | 62,056 | 42.20% / 69.48% | **42.21% / 69.46%** | 1.8953 → 1.8953 | **42.27% / 69.45%** |
-| **Blitz** | 51,978 | 42.19% / 69.97% | **42.29% / 69.98%** | 1.8734 → **1.8728** | **42.48% / 70.10%** |
-| **Rapid** | 27,800 | 42.15% / 69.96% | **42.21% / 70.05%** | 1.8739 → **1.8721** | **42.49% / 70.18%** |
+| Split | V3 Turns | V3 Top-1 / Top-3 | V2 Cal Top-1 / Top-3 (`141,834` turns) | Delta (V3 − V2) |
+|---|---:|---:|---:|---:|
+| **OVERALL** | **142,470** | **48.82% / 76.81%** | 42.24% / 69.77% | **+6.58% / +7.04%** |
+| **Bullet** | 62,218 | **48.41% / 76.24%** | 42.21% / 69.46% | +6.20% / +6.78% |
+| **Blitz** | 52,292 | **49.25% / 77.23%** | 42.29% / 69.98% | +6.96% / +7.25% |
+| **Rapid** | 27,960 | **48.95% / 77.27%** | 42.21% / 70.05% | +6.74% / +7.22% |
+| **`<8s` Panic** | 7,637 | **47.32% / 75.85%** | 38.45% / 66.73% | **+8.87% / +9.12%** |
+| **`8–30s` Stress** | 24,531 | **49.40% / 77.42%** | 41.50% / 69.07% | +7.90% / +8.35% |
+| **`>30s` Normal** | 110,302 | **48.80% / 76.74%** | 42.52% / 70.06% | +6.28% / +6.68% |
 
-**Stage 2 GPU Training (`train/v3_gpu/`):** Upload `train/v3_gpu/ViatoNet_V3_GPU_Training.ipynb` to Kaggle `2×T4` or Google Colab `T4/L4/A100` to train **ViatoNet V3** (64-Square Chess Transformer, `d_model=256`, `6` layers, `8` heads, AdaLN 10-bracket Elo `1050–3000`) targeting **>=50% Top-1 (Bullet/Blitz/Rapid)** and **>=80% mean Top-3**, then export `viato-v3-int8.bin` matching `src/v3_format.h`.
+* **Policy Loss:** `1.8825` (V2 Cal) → **`1.60752`** (V3)
+* **WDL Brier Score:** `0.2074` (V2 Cal) → **`0.19627`** (V3)
+* **WASM INT8 Parity (`32` golden positions vs PyTorch FP32):** **`32/32` Top-1 match**, `maxSqErr=0.00000`, `maxGlErr=0.00001`, `maxWdlErr=0.00847`, `meanTop1LogitDiff=0.0101`.
+* **Runtime Tuning:** Automatic V3 PUCT budget scales from `1` sim (`1000` Elo) to `32` sims (`3000` Elo, capped at `48` with depth-adaptive extension), root NN evaluation is reused across expansion, and the Zobrist TT cache holds **`32,768` slots** (`NN_CACHE_BITS=15`).
+
+### Loading `viato-v3-int8.bin` (Optional Upgrade Over Embedded V2)
+
+Download `viato-v3-int8.bin` (`5.82 MB`) from GitHub Releases (`v3.0.0`) or pass a local path / CORS-enabled URL:
+
+```js
+import { ViatoEngine } from "./dist/viato-engine.js";
+
+// Option A: load during create() (URL or local file path in Node.js)
+const engine = await ViatoEngine.create({
+  elo: 2400,
+  platform: "chesscom",
+  weightsUrl: "./data/viato-v3-int8.bin",
+});
+
+// Option B: lazy-load after instant V2 boot
+const lazy = await ViatoEngine.create({ elo: 2400 });
+await lazy.loadWeightsFromUrl("./data/viato-v3-int8.bin");
+console.log(lazy.hasV3Weights); // true
+```
 
 ---
 
@@ -300,7 +326,7 @@ python train/pack_assets.py
 
 clang --target=wasm32 -O3 -msimd128 -nostdlib \
   -Wl,--no-entry -Wl,--export-dynamic -Wl,--strip-all \
-  -Wl,--initial-memory=20971520 -Wl,-z,stack-size=1048576 \
+  -Wl,--initial-memory=50331648 -Wl,-z,stack-size=1048576 \
   src/wasm_api.c src/embedded_assets.c \
   -o dist/viato-engine.wasm
 

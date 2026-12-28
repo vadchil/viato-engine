@@ -41,8 +41,9 @@
 #define MOTIF_RECAPTURE       (1u << 14)
 
 // Search arena limits (static allocation -> zero malloc, works in wasm32 -nostdlib)
-#define MAX_MCTS_NODES  16384
-#define MAX_MCTS_EDGES  262144
+#define MAX_MCTS_NODES   16384
+#define MAX_MCTS_EDGES   262144
+#define V3_MAX_AUTO_SIMS 48
 #define MAX_HISTORY     512
 #define MAX_PV_LEN      16
 #define MAX_MULTI_PV    5
@@ -577,6 +578,7 @@ static int expand_node(
     int time_left_ms,
     int style,
     int is_root,
+    const NetEval *pre_ev,
     float *out_entropy
 ) {
     MctsNode *node = &st->nodes[node_idx];
@@ -604,17 +606,38 @@ static int expand_node(
     int elo_bin = (int)((v_clampf(elo, 1000.0f, 3000.0f) - 1000.0f) / 100.0f);
     int tp_cls = classify_time_pressure(time_left_ms);
     uint64_t tt_key = tt_make_key(b->hash, elo_bin, tc_class, tp_cls);
+    if (st->v3_loaded) tt_key ^= ((uint64_t)(platform & 3) * 0xBF58476D1CE4E5B9ULL);
 
     int has_q = 0, qcp = 0;
     int hit = 0;
-    if (!is_root) {
+    if (!is_root && !pre_ev) {
         hit = tt_probe(&st->tt, tt_key, legal, nlegal, &val, wdl, &ent, &has_q, &qcp, priors);
     }
 
     if (!hit) {
         NetEval ev;
-        st->tt.nn_evals++;
-        state_eval_net(st, b, prev_piece, has_prev, legal, nlegal, elo, tc_class, platform, time_left_ms, prof->prior_temp, &ev);
+        if (pre_ev) {
+            ev = *pre_ev;
+            float max_l = ev.logits[0];
+            for (int i = 1; i < nlegal; i++) if (ev.logits[i] > max_l) max_l = ev.logits[i];
+            float inv_t = (prof->prior_temp > 0.05f) ? (1.0f / prof->prior_temp) : 20.0f;
+            float psum = 0.0f;
+            for (int i = 0; i < nlegal; i++) {
+                ev.probs[i] = v_expf((ev.logits[i] - max_l) * inv_t);
+                psum += ev.probs[i];
+            }
+            float pinv = 1.0f / (psum + 1e-12f);
+            float e_acc = 0.0f;
+            for (int i = 0; i < nlegal; i++) {
+                float p = ev.probs[i] * pinv;
+                ev.probs[i] = p;
+                if (p > 1e-7f) e_acc -= p * v_logf(p);
+            }
+            ev.entropy = e_acc;
+        } else {
+            st->tt.nn_evals++;
+            state_eval_net(st, b, prev_piece, has_prev, legal, nlegal, elo, tc_class, platform, time_left_ms, prof->prior_temp, &ev);
+        }
         if (is_root && style != STYLE_BALANCED) {
             apply_style_prior(b, legal, nlegal, style, ev.logits, ev.probs, prof->prior_temp);
         }
@@ -731,6 +754,13 @@ static void viato_search(
     res->complexity_tier  = comp_tier;
     res->budget_mult      = cfg->enable_adaptive ? comp_mult : 1.0f;
 
+    // ViatoNet V3 Transformer is far sharper per eval than V2 (~40-65 ms/eval in WASM SIMD128),
+    // so scale its default simulation budget smoothly from 1 (1000 Elo) to 32 (3000 Elo).
+    if (st->v3_loaded) {
+        float t20 = v_clampf((elo - 1000.0f) / 2000.0f, 0.0f, 1.0f);
+        prof.sims = 1 + (int)(31.0f * t20 * t20 + 0.5f);
+    }
+
     int base_sims = (cfg->max_nodes > 0) ? cfg->max_nodes : prof.sims;
     res->base_nodes = base_sims;
 
@@ -740,11 +770,15 @@ static void viato_search(
     } else {
         float adapt = (cfg->enable_adaptive && mmod.time_pressure != TP_PANIC) ? comp_mult : 1.0f;
         prof.sims = (int)((float)base_sims * adapt * mmod.sim_multiplier + 0.5f);
-        if (mmod.panic_cap_nodes > 0 && prof.sims > mmod.panic_cap_nodes) {
-            prof.sims = mmod.panic_cap_nodes;
+        if (mmod.panic_cap_nodes > 0) {
+            int pcap = st->v3_loaded ? 2 : mmod.panic_cap_nodes;
+            if (prof.sims > pcap) prof.sims = pcap;
         }
+        int max_auto = st->v3_loaded ? V3_MAX_AUTO_SIMS : (MAX_MCTS_NODES - 8);
+        if (prof.sims > max_auto) prof.sims = max_auto;
     }
-    if (prof.sims < 8) prof.sims = 8;
+    int min_sims = st->v3_loaded ? 1 : 8;
+    if (prof.sims < min_sims) prof.sims = min_sims;
     if (prof.sims > MAX_MCTS_NODES - 8) prof.sims = MAX_MCTS_NODES - 8;
 
     prof.blunder_noise += mmod.noise_add;
@@ -871,7 +905,7 @@ static void viato_search(
     st->nodes[0].num_edges = 0; st->nodes[0].edge_start = 0;
 
     float root_entropy = 1.0f;
-    int root_n = expand_node(st, 0, root_board, st->prev_piece, st->has_prev_piece, &prof, net_elo, tc_class, platform, cfg->time_left_ms, cfg->style, 1, &root_entropy);
+    int root_n = expand_node(st, 0, root_board, st->prev_piece, st->has_prev_piece, &prof, net_elo, tc_class, platform, cfg->time_left_ms, cfg->style, 1, &root_ev, &root_entropy);
     if (root_n <= 0) { res->best_move = legal[0]; return; }
 
     int max_depth_seen = 1;
@@ -883,8 +917,9 @@ static void viato_search(
 
     for (int sim = 0; sim < sims; sim++) {
         // Mid-search Depth-Adaptive Critical Moment Extension
+        int min_ext_sim = st->v3_loaded ? 8 : 40;
         if (cfg->enable_adaptive && cfg->max_nodes == 0 && mmod.time_pressure != TP_PANIC &&
-            !checked_ext && sim == checkpoint_sim && sim >= 40) {
+            !checked_ext && sim == checkpoint_sim && sim >= min_ext_sim) {
             checked_ext = 1;
             const MctsNode *rn = &st->nodes[0];
             uint32_t v1 = 0, v2 = 0;
@@ -903,7 +938,8 @@ static void viato_search(
             if (tight_race || eval_swing) {
                 int extra = sims / 2;
                 int new_sims = sims + extra;
-                if (new_sims > MAX_MCTS_NODES - 8) new_sims = MAX_MCTS_NODES - 8;
+                int max_ext = st->v3_loaded ? V3_MAX_AUTO_SIMS : (MAX_MCTS_NODES - 8);
+                if (new_sims > max_ext) new_sims = max_ext;
                 if (new_sims > sims) {
                     sims = new_sims;
                     res->adaptive_extended = 1;
@@ -984,7 +1020,7 @@ static void viato_search(
                 st->nodes[child].visits = 0; st->nodes[child].num_edges = 0; st->nodes[child].edge_start = 0;
                 st->edges[best_e].child = child;
                 cur = child;
-                expand_node(st, cur, &b, parent_piece, 1, &prof, net_elo, tc_class, platform, cfg->time_left_ms, STYLE_BALANCED, 0, NULL);
+                expand_node(st, cur, &b, parent_piece, 1, &prof, net_elo, tc_class, platform, cfg->time_left_ms, STYLE_BALANCED, 0, NULL, NULL);
                 break;
             } else {
                 cur = st->edges[best_e].child;

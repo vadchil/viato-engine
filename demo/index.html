@@ -2292,6 +2292,22 @@
 
       setBusyUI(false);
       loadStartFen(startFen);
+
+      const weightsParam = new URLSearchParams(window.location.search).get("weights");
+      if (weightsParam && /^https?:\/\//i.test(weightsParam.trim()) && typeof engine.loadWeightsFromUrl === "function") {
+        const msg = $("weightsMsg");
+        msg.className = "weights-msg";
+        msg.textContent = "Loading weights...";
+        engine.loadWeightsFromUrl(weightsParam.trim()).then(() => {
+          msg.className = "weights-msg is-ok";
+          $("modelLabel").textContent = engine.hasV3Weights ? "ViatoNet V3 · INT8" : "ViatoNet V2 · Custom";
+          msg.textContent = "Weights loaded.";
+          renderCrossElo();
+        }).catch((err) => {
+          msg.className = "weights-msg is-error";
+          msg.textContent = err && err.message ? err.message : "Load failed.";
+        });
+      }
     }
 
     boot();

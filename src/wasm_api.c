@@ -350,6 +350,7 @@ VIATO_EXPORT int viato_search_v3_json(
     sb_str(&sb, ",\"nodes\":"); sb_int(&sb, res.nodes);
     sb_str(&sb, ",\"depth\":"); sb_int(&sb, res.max_depth);
     sb_str(&sb, ",\"fromBook\":"); sb_str(&sb, res.from_book ? "true" : "false");
+    sb_str(&sb, ",\"v3Weights\":"); sb_str(&sb, g_state.v3_loaded ? "true" : "false");
 
     // Depth-Adaptive Analysis telemetry
     sb_str(&sb, ",\"complexity\":{\"score\":"); sb_float(&sb, res.complexity_score, 3);

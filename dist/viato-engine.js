@@ -72,6 +72,31 @@ function resolvePlatform(plat) {
   return PLATFORMS.lichess;
 }
 
+async function fetchBinarySource(source, label = "ViatoEngine asset") {
+  const isHttp =
+    (typeof source === "string" && /^https?:\/\//i.test(source)) ||
+    (source instanceof URL && (source.protocol === "http:" || source.protocol === "https:"));
+
+  if (!isHttp && typeof process !== "undefined" && process.versions && process.versions.node) {
+    const fs = await import("node:fs");
+    const url = await import("node:url");
+    const filePath =
+      typeof source === "string"
+        ? source.startsWith("file:")
+          ? url.fileURLToPath(source)
+          : source
+        : url.fileURLToPath(source);
+    const buf = fs.readFileSync(filePath);
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  }
+
+  const resp = await fetch(source);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch ${label} (${resp.status}): ${source}`);
+  }
+  return await resp.arrayBuffer();
+}
+
 async function loadWasmBytes(options = {}) {
   if (options.wasmBytes) {
     return options.wasmBytes instanceof ArrayBuffer
@@ -82,25 +107,7 @@ async function loadWasmBytes(options = {}) {
         );
   }
   const wasmUrl = options.wasmUrl || new URL("./viato-engine.wasm", import.meta.url);
-
-  if (typeof process !== "undefined" && process.versions && process.versions.node) {
-    const fs = await import("node:fs");
-    const url = await import("node:url");
-    const filePath =
-      typeof wasmUrl === "string"
-        ? wasmUrl.startsWith("file:")
-          ? url.fileURLToPath(wasmUrl)
-          : wasmUrl
-        : url.fileURLToPath(wasmUrl);
-    const buf = fs.readFileSync(filePath);
-    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-  }
-
-  const resp = await fetch(wasmUrl);
-  if (!resp.ok) {
-    throw new Error(`Failed to fetch ViatoEngine WASM (${resp.status}): ${wasmUrl}`);
-  }
-  return await resp.arrayBuffer();
+  return await fetchBinarySource(wasmUrl, "ViatoEngine WASM");
 }
 
 export class ViatoEngine {
@@ -151,7 +158,15 @@ export class ViatoEngine {
   static async create(options = {}) {
     const bytes = await loadWasmBytes(options);
     const { instance } = await WebAssembly.instantiate(bytes, {});
-    return new ViatoEngine(instance, options);
+    const engine = new ViatoEngine(instance, options);
+    if (options.weightsBytes) {
+      if (!engine.loadCustomWeights(options.weightsBytes)) {
+        throw new Error("Invalid custom weights binary");
+      }
+    } else if (options.weightsUrl) {
+      await engine.loadWeightsFromUrl(options.weightsUrl);
+    }
+    return engine;
   }
 
   _writeIn(str) {
@@ -228,6 +243,14 @@ export class ViatoEngine {
       this.hasV3Weights = this._ex.viato_has_v3_weights ? this._ex.viato_has_v3_weights() === 1 : false;
     }
     return ok;
+  }
+
+  async loadWeightsFromUrl(weightsUrl) {
+    const bytes = await fetchBinarySource(weightsUrl, "ViatoEngine weights");
+    if (!this.loadCustomWeights(bytes)) {
+      throw new Error(`Invalid custom weights binary: ${weightsUrl}`);
+    }
+    return true;
   }
 
   newGame() {

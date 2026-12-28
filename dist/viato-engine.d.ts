@@ -9,6 +9,9 @@ export type ViatoComplexityTier = "trivial" | "routine" | "complex" | "critical"
 export interface ViatoCreateOptions {
   wasmUrl?: string | URL;
   wasmBytes?: ArrayBuffer | Uint8Array;
+  weightsUrl?: string | URL;
+  weightsBytes?: ArrayBuffer | Uint8Array;
+  weightsPath?: string;
   elo?: number; // 1000..3000
   style?: ViatoStyle | number;
   timeControl?: ViatoTimeControl | number;
@@ -122,6 +125,7 @@ export interface ViatoSearchResult {
   nodes: number;
   depth: number;
   fromBook: boolean;
+  v3Weights: boolean;
   complexity: ViatoComplexityInfo;
   cache: ViatoCacheInfo;
   strategy: ViatoStrategyInfo;
@@ -182,6 +186,7 @@ export declare class ViatoEngine {
   setMood(mood?: number | "random"): this;
   getMood(): ViatoMoodInfo;
   loadCustomWeights(uint8Array: Uint8Array | ArrayBuffer): boolean;
+  loadWeightsFromUrl(weightsUrl: string | URL): Promise<boolean>;
   newGame(): this;
   setFen(fen: string): this;
   getFen(): string;
