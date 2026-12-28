@@ -4,8 +4,14 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const wasmPath = path.join(root, "dist", "viato-engine.wasm");
-const outPath = path.join(root, "dist", "viato-standalone.js");
+
+function getArg(flag, fallback) {
+  const idx = process.argv.indexOf(flag);
+  return idx !== -1 && idx + 1 < process.argv.length ? path.resolve(process.argv[idx + 1]) : fallback;
+}
+
+const wasmPath = getArg("--wasm", path.join(root, "dist", "viato-engine.wasm"));
+const outPath = getArg("--out", path.join(root, "dist", "viato-standalone.js"));
 
 const wasmBuf = fs.readFileSync(wasmPath);
 const b64 = wasmBuf.toString("base64");

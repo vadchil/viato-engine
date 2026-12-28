@@ -121,8 +121,20 @@ static void ensure_init(void) {
     chess_init();
     g_state.rng = 0x564941544F563300ULL;
     g_state.history_len = 0;
-    g_state.net_loaded = net_load_from_memory(&g_state.net, VIATO_WEIGHTS_DATA, VIATO_WEIGHTS_DATA_LEN);
+    g_state.net_loaded = 0;
     g_state.v3_loaded = 0;
+    if (VIATO_WEIGHTS_DATA_LEN >= (unsigned int)sizeof(ViatoV3Header)) {
+        uint64_t magic = 0;
+        memcpy(&magic, VIATO_WEIGHTS_DATA, sizeof(magic));
+        if (magic == VIATO_V3_MAGIC &&
+            v3_net_load(&g_state.net_v3, VIATO_WEIGHTS_DATA, (size_t)VIATO_WEIGHTS_DATA_LEN)) {
+            g_state.v3_loaded = 1;
+            g_state.net_loaded = 1;
+        }
+    }
+    if (!g_state.v3_loaded) {
+        g_state.net_loaded = net_load_from_memory(&g_state.net, VIATO_WEIGHTS_DATA, VIATO_WEIGHTS_DATA_LEN);
+    }
     g_state.has_prev_piece = 0;
     g_state.book_loaded = book_init_from_memory(&g_state.book, VIATO_BOOK_DATA, VIATO_BOOK_DATA_LEN);
     mood_init(&g_state.mood, 1.0f);
