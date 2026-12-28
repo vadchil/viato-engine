@@ -33,6 +33,19 @@ def make_loader(tsv_specs, batch_size, sample_prob, workers=2, seed=42, max_game
     )
 
 
+def has_native_bf16() -> bool:
+    """Return True only when CUDA supports native (non-emulated) BF16 (Ampere SM 8.0+)."""
+    if not torch.cuda.is_available():
+        return False
+    try:
+        if not torch.cuda.is_bf16_supported(including_emulation=False):
+            return False
+    except TypeError:
+        pass
+    major, _minor = torch.cuda.get_device_capability()
+    return major >= 8
+
+
 def masked_policy_loss(logits: torch.Tensor, target: torch.Tensor, legal_mask: torch.Tensor, eps: float = 0.0) -> torch.Tensor:
     """Cross-entropy over legal moves only; distributes label smoothing strictly across legal moves."""
     logits_f = logits.float().masked_fill(~legal_mask, -1e9)
@@ -56,11 +69,12 @@ def evaluate(model, loader, device, max_batches: int = 0):
     val_loss_sum = 0.0
     brier_sum = 0.0
 
+    eval_dtype = torch.bfloat16 if has_native_bf16() else torch.float16
     for bi, batch in enumerate(loader):
         if max_batches > 0 and bi >= max_batches:
             break
         sq, glob, rbf, mask, target, _promo, wdl_t, _lt = [x.to(device, non_blocking=True) for x in batch]
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=eval_dtype, enabled=device.type == "cuda"):
             out = model(sq, glob, rbf, mask)
 
         logits = out["policy_logits"].float().masked_fill(~mask, -1e9)
@@ -139,8 +153,13 @@ def main():
         model = nn.DataParallel(model)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, betas=(0.9, 0.98))
-    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
-    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda" and not use_bf16))
+    use_bf16 = has_native_bf16()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    use_scaler = device.type == "cuda" and not use_bf16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    prec_name = "cpu-fp32" if device.type != "cuda" else ("native-bf16" if use_bf16 else "fp16+gradscaler")
+    cap_str = f"SM {'.'.join(map(str, torch.cuda.get_device_capability()))}" if device.type == "cuda" else "CPU"
+    print(f"Precision mode: {prec_name} ({cap_str}) | lr={args.lr} | warmup={args.warmup_steps} | batch={args.batch_size}", flush=True)
 
     start_epoch = 1
     best_ploss = 1e9
@@ -166,6 +185,8 @@ def main():
     val_specs = [(args.val_chesscom, 1)] if args.val_chesscom and os.path.exists(args.val_chesscom) else []
     val_loader = make_loader(val_specs, args.batch_size, sample_prob=1.0, workers=1, seed=999) if val_specs else None
 
+    consec_nan = 0
+    consec_grad_nan = 0
     for ep in range(start_epoch, args.epochs + 1):
         model.train()
         t0 = time.time()
@@ -184,19 +205,49 @@ def main():
                 pg["lr"] = lr
 
             optimizer.zero_grad(set_to_none=True)
-            amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
             with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 out = model(sq, glob, rbf, mask)
-                loss_p = masked_policy_loss(out["policy_logits"], target, mask, eps=args.label_smoothing)
-                loss_v = F.cross_entropy(out["wdl_logits"].float(), wdl_t)
-                loss_t = F.smooth_l1_loss(out["log_time_pred"], log_dt)
-                pm = promo >= 0
-                loss_pr = F.cross_entropy(out["promo_logits"][pm], promo[pm]) if pm.any() else 0.0
-                loss = loss_p + args.val_weight * loss_v + args.time_weight * loss_t + 0.1 * loss_pr
+
+            loss_p = masked_policy_loss(out["policy_logits"], target, mask, eps=args.label_smoothing)
+            loss_v = F.cross_entropy(out["wdl_logits"].float(), wdl_t)
+            loss_t = F.smooth_l1_loss(out["log_time_pred"].float(), log_dt.float())
+            pm = promo >= 0
+            loss_pr = F.cross_entropy(out["promo_logits"].float()[pm], promo[pm]) if pm.any() else torch.tensor(0.0, device=device)
+            loss = loss_p + args.val_weight * loss_v + args.time_weight * loss_t + 0.1 * loss_pr
+
+            if not torch.isfinite(loss):
+                consec_nan += 1
+                print(
+                    f"[WARN Ep {ep} Step {step}] Non-finite loss: p={float(loss_p):.4f} v={float(loss_v):.4f} "
+                    f"t={float(loss_t):.4f} pr={float(loss_pr):.4f} lr={lr:.2e} ({consec_nan}/10) -- skipping",
+                    flush=True,
+                )
+                if consec_nan >= 10:
+                    raise RuntimeError(f"Aborting: {consec_nan} consecutive non-finite loss steps (last step={step})")
+                continue
+            consec_nan = 0
 
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+            grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if not torch.isfinite(grad_norm):
+                consec_grad_nan += 1
+                limit = 32 if use_scaler else 10
+                if consec_grad_nan <= 5 or consec_grad_nan % 5 == 0 or consec_grad_nan >= limit:
+                    print(
+                        f"[WARN Ep {ep} Step {step}] Non-finite grad_norm={float(grad_norm)} lr={lr:.2e} "
+                        f"scale={scaler.get_scale() if use_scaler else 1.0:.1f} ({consec_grad_nan}/{limit})",
+                        flush=True,
+                    )
+                if use_scaler:
+                    scaler.step(optimizer)
+                    scaler.update()
+                    if scaler.get_scale() < 1.0 or consec_grad_nan >= limit:
+                        raise RuntimeError(f"Aborting: FP16 GradScaler diverged (scale={scaler.get_scale()}, consec={consec_grad_nan})")
+                elif consec_grad_nan >= limit:
+                    raise RuntimeError(f"Aborting: {consec_grad_nan} consecutive non-finite grad steps (last step={step})")
+                continue
+            consec_grad_nan = 0
             scaler.step(optimizer)
             scaler.update()
 

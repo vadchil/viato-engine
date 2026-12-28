@@ -74,9 +74,10 @@ class RelMultiHeadSelfAttention(nn.Module):
         qkv = self.qkv(x).view(B, N, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0], qkv[1], qkv[2]  # (B, H, 64, D)
         scale = 1.0 / math.sqrt(self.head_dim)
-        attn = (q @ k.transpose(-2, -1)) * scale
-        bias = self.rel_bias[:, self.rel_idx].unsqueeze(0)  # (1, H, 64, 64)
-        attn = self.attn_drop(F.softmax(attn + bias, dim=-1))
+        attn = (q.float() @ k.float().transpose(-2, -1)) * scale
+        bias = self.rel_bias.float()[:, self.rel_idx].unsqueeze(0)  # (1, H, 64, 64)
+        attn = F.softmax(attn + bias, dim=-1).to(v.dtype)
+        attn = self.attn_drop(attn)
         out = (attn @ v).transpose(1, 2).contiguous().view(B, N, C)
         return self.proj_drop(self.proj(out))
 
