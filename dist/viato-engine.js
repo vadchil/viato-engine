@@ -1,5 +1,5 @@
 /**
- * ViatoEngine V3 (Stage 1 Core) - Human-Like Neural Chess Engine (Elo 1000-3000)
+ * ViatoEngine V3 - Human-Like Neural Chess Engine (Elo 1000-3000)
  * 100% trained on real human games (zero Stockfish code, zero Stockfish labels).
  * Features:
  *   - Elo 1000-3000 (Beginner -> Super-GM) with Chess.com / Lichess / FIDE rating calibration

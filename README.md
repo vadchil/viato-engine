@@ -1,17 +1,22 @@
-# ViatoEngine V2
+# ViatoEngine V3
 
-**Human-like Neural Chess Engine (`Elo 1000–2500`)** compiled to a zero-dependency **1.05 MB WebAssembly (`.wasm`)** binary with universal **JavaScript / TypeScript / Web Worker / UCI CLI** wrappers — trained **100% on real Lichess human games** (`0% Stockfish` code, `0% Stockfish` labels).
+**Human-like Neural Chess Engine (`Elo 1000–3000`)** compiled to a zero-dependency **WebAssembly (`.wasm`)** binary (`1.12 MB` lightweight default with embedded `ViatoNet V2`, or `6.22 MB` / `8.30 MB` standalone with embedded `ViatoNet V3` INT8) with universal **JavaScript / TypeScript / Web Worker / UCI CLI** wrappers — trained **100% on real Lichess and Chess.com human games** (`0% Stockfish` code, `0% Stockfish` labels).
 
-Unlike traditional engines that weaken a superhuman alpha-beta search with artificial blunders, ViatoEngine models **how real humans actually choose moves**: neural human intuition (`ViatoNet V2`), **context-aware strategy** (*winning → simplify, losing → complicate, endgame → activate*), **psychological mood & in-game tilt**, and **time-pressure degradation** (`<8s` panic mode).
+Unlike traditional engines that weaken a superhuman alpha-beta search with artificial blunders, ViatoEngine models **how real humans actually choose moves**: neural human intuition (**`ViatoNet V3` 6-layer Transformer, `48.82%` Top-1 / `76.81%` Top-3 on unseen Chess.com**, plus lightweight **`ViatoNet V2`** fallback), **Depth-Adaptive PUCT** with a **32,768-slot Zobrist TT cache**, **Multi-PV insight with motifs**, **context-aware strategy** (*winning → simplify, losing → complicate, endgame → activate*), **psychological mood & in-game tilt**, and **time-pressure degradation** (`<8s` panic mode).
 
 ---
 
 ## Key Features
 
-- **Zero-Stockfish Neural Core (`ViatoNet V2`, `378,836` params, `739.9 KB` FP16):**
-  - Sparse 768-dim piece-square encoder + opponent `last_from`/`last_to` spatial embeddings.
-  - **FiLM continuous Elo conditioning** (`1000–2500`), **Bullet / Blitz / Rapid** time-control & `[%clk]` clock-pressure inputs.
-  - **Board-gated rank-24 bilinear `From × To` policy head** + 56-feature relational tactical move scorer (SEE, recaptures, trades, queen trades, pawn tension, hanging-piece defense, endgame king activation, outposts).
+- **Dual Zero-Stockfish Neural Core (V3 Transformer + V2 Embedded):**
+  - **`ViatoNet V3` (`5.85M` runtime params, `5.82 MB` INT8 `VIATNET3`):** 6-layer Pre-Norm 64-Square Chess Transformer (`d_model=256`, `8` heads, `ffn=768`, `15×15` 2D relative bias, AdaLN 10-bracket Elo `1050–3000`) with `32/32` Top-1 parity against PyTorch FP32 in WASM SIMD128. Available as a standalone 1-file bundle (`viato-v3-standalone.js`), embedded WASM (`viato-v3.wasm`), or lazy-loaded `viato-v3-int8.bin` on [GitHub Releases (`v3.0.0`)](https://github.com/vadchil/viato-engine/releases/tag/v3.0.0).
+  - **`ViatoNet V2` (`378,836` params, `739.9 KB` FP16, embedded in `dist/`):** Sparse 768-dim piece-square encoder with FiLM Elo conditioning and rank-24 bilinear `From × To` policy head for instant `~6–10 ms` boot when offline or bandwidth-constrained.
+- **Elo `1000–3000` & Cross-Platform Calibration:**
+  - Continuous rating scaling from Beginner to Super-GM with `lichess`, `chesscom`, and `fide` calibration curves.
+- **Depth-Adaptive PUCT, 32K TT Cache & Multi-PV Insight (`src/search.h`, `src/tt.h`):**
+  - Dynamically adjusts simulation budget (`trivial / routine / complex / critical` + mid-search extension) with separate V3-tuned budgets (`1` sim @ 1000 Elo → `32` sims @ 3000 Elo, cap `48`, panic `<8s` cap `2`) and root NN evaluation reuse.
+  - **`32,768`-slot Zobrist Transposition Table** (`NN_CACHE_BITS=15`) with platform-aware keys in V3 mode.
+  - Returns `1–5` ranked **Multi-PV lines** with SAN/UCI PV, WDL bars, human playability, and 15 detected tactical/positional motifs.
 - **Context-Aware Strategy Layer (`src/strategy.h`):**
   - Safety-bounded candidate re-ranking on top of ViatoNet + PUCT:
     - **Winning (`>= +145 cp` / `+200` mat) → `simplify`**: prioritizes piece/queen trades, resolves pawn tension, consolidates safely.
@@ -37,11 +42,15 @@ import { ViatoEngine } from "./dist/viato-engine.js";
 
 const engine = await ViatoEngine.create({
   elo: 1900,
+  platform: "lichess",    // "lichess" | "chesscom" | "fide"
   style: "balanced",      // "balanced" | "aggressive" | "solid" | "tactical" | "positional"
   timeControl: "blitz",   // "bullet" | "blitz" | "rapid"
   mood: "random",         // "random" or explicit float 0.60..1.75 (default 1.0)
+  multiPv: 3,             // 1..5 ranked insight lines
+  enableAdaptive: true,   // Depth-Adaptive complexity scaling & mid-search extension
   enableStrategy: true,   // Winning->Simplify | Losing->Complicate | Endgame->Activate
   enableMood: true,       // Session Mood + In-Game Tilt + Time Pressure
+  // weightsUrl: "./data/viato-v3-int8.bin", // Optional ViatoNet V3 INT8 upgrade
 });
 
 engine.setPosition("startpos", ["e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4"]);
@@ -105,9 +114,12 @@ node dist/viato-uci.js
 ```
 
 Supported UCI options:
-- `UCI_Elo` (`1000`–`2500`)
+- `UCI_Elo` (`1000`–`3000`)
+- `MultiPV` (`1`–`5`, default `3`)
+- `Platform` (`lichess | chesscom | fide`)
 - `Personality` (`balanced | aggressive | solid | tactical | positional`)
 - `TimeControl` (`bullet | blitz | rapid`)
+- `DepthAdaptive` (`true | false`)
 - `EnableStrategyLayer` (`true | false`)
 - `EnableMoodSystem` (`true | false`)
 - `SessionMood` (`60`–`175`, divided by 100 → `0.60`–`1.75`)
@@ -116,7 +128,7 @@ Supported UCI options:
 
 ### 6. Interactive Browser Demo
 
-Open `demo/index.html` directly in any browser (works over `file://` or GitHub Pages) to play against ViatoEngine V2 with live **Strategy Layer badges** (`↑ promoted / ↓ demoted`), **Mood/Tilt meter**, **Simulated Clock Pressure (`Normal / Stress / Panic`)**, **Cross-Elo Intuition**, and scenario presets.
+Open `demo/index.html` directly in any browser (works over `file://` or [GitHub Pages](https://vadchil.github.io/viato-engine/)) to play against ViatoEngine V3 with **Multi-PV lines & motifs**, **Depth-Adaptive budget & TT cache**, **Strategy Layer**, **Mood/Tilt & Clock Pressure (`>30s / 8–30s / <8s`)**, **Cross-Elo Intuition (`1050–2900`)**, scenario presets, and **Load weights** (`.bin`) or `?weights=<url>` (for CORS-enabled HTTP/HTTPS URLs).
 
 ---
 
@@ -126,15 +138,19 @@ Open `demo/index.html` directly in any browser (works over `file://` or GitHub P
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `elo` | `number` | `1600` | Target human rating (`1000`–`2500`, continuous). |
+| `elo` | `number` | `1600` | Target human rating (`1000`–`3000`, continuous). |
+| `platform` | `string \| number` | `"lichess"` | `"lichess"`, `"chesscom"`, or `"fide"`. |
 | `style` | `string \| number` | `"balanced"` | `"balanced"`, `"aggressive"`, `"solid"`, `"tactical"`, or `"positional"`. |
 | `timeControl` | `string \| number` | `"blitz"` | `"bullet"`, `"blitz"`, or `"rapid"`. |
 | `mood` | `number \| "random"` | `1.0` | Initial session mood (`<0.85` focused, `0.85–1.10` normal, `1.10–1.35` distracted, `>1.35` tilted). |
-| `useBook` | `boolean` | `true` | Enable Elo-conditioned Lichess human opening book. |
+| `multiPv` | `number` | `3` | Number of ranked Multi-PV insight lines (`1`–`5`). |
+| `useBook` | `boolean` | `true` | Enable Elo-conditioned human opening book. |
+| `enableAdaptive` | `boolean` | `true` | Enable Depth-Adaptive complexity scaling & mid-search extension. |
 | `enableStrategy` | `boolean` | `true` | Enable Context-Aware Strategy Layer. |
 | `enableMood` | `boolean` | `true` | Enable Psychological Mood, In-Game Tilt & Time Pressure. |
 | `seed` | `number \| bigint` | random | Deterministic PRNG seed for reproducible runs. |
-| `wasmUrl` / `wasmBytes` | `URL \| Uint8Array` | bundled | Optional custom WASM location or preloaded bytes. |
+| `wasmUrl` / `wasmBytes` | `string \| URL \| Uint8Array` | bundled | Optional custom WASM location or preloaded bytes. |
+| `weightsUrl` / `weightsBytes` / `weightsPath` | `string \| URL \| Uint8Array` | embedded V2 | Optional `viato-v3-int8.bin` (or custom) weights (`weightsPath` is CJS-only). |
 
 ### Core Methods
 
@@ -146,9 +162,10 @@ Open `demo/index.html` directly in any browser (works over `file://` or GitHub P
 | `move(uciOrSan)` / `playMoves(list)` | `boolean` / `number` | Applies one or more UCI/SAN moves. |
 | `getLegalMoves()` | `Array<{ uci, san }>` | Returns all legal moves in the current position. |
 | `getGameStatus()` | `{ code, status, isOver }` | Detects `ongoing`, `checkmate`, `stalemate`, `draw_50move`, `draw_insufficient`, `draw_repetition`. |
-| `setElo(elo)` / `setStyle(s)` / `setTimeControl(tc)` | `this` | Updates default search profile dynamically. |
+| `setElo(elo)` / `setPlatform(p)` / `setStyle(s)` / `setTimeControl(tc)` | `this` | Updates default search profile dynamically. |
 | `setMood(val \| "random")` / `getMood()` | `this` / `ViatoMoodInfo` | Sets or inspects `{ sessionMood, currentMood, state, lastShift, blunderStreak }`. |
-| `inspectPolicy({ elo?, temperature? })` | `ViatoPolicyInspection` | Sub-millisecond raw ViatoNet V2 human intuition & WDL (no tree search). |
+| `loadCustomWeights(bytes)` / `loadWeightsFromUrl(url)` | `boolean` / `Promise<boolean>` | Loads `VIATNET3` (`viato-v3-int8.bin`) or `VIATNET2` weights at runtime and updates `hasV3Weights`. |
+| `inspectPolicy({ elo?, temperature? })` | `ViatoPolicyInspection` | Raw ViatoNet (V3 if loaded, else V2) human intuition & WDL (no tree search). |
 | `think(options?)` | `ViatoSearchResult` | Runs full human search (Book → Tactical Vision → PUCT → Strategy Layer → Mood/Panic sampling). |
 | `bestMoveFromFen(fen, options?)` | `ViatoSearchResult` | Convenience helper combining `setFen` + `think`. |
 
@@ -209,12 +226,13 @@ Open `demo/index.html` directly in any browser (works over `file://` or GitHub P
 |---|---|---|
 | **1. Bitboard Core** | `src/chess.h` | Legal move generation, magic-free fast sliders, SEE, Zobrist hashing, SAN/UCI/FEN (`6/6` Perft PASS, `276.6 Mnodes/s`). |
 | **2. Feature Extractor** | `src/features.h` | 768 sparse PSQ + 40 position/clock/TC context + 56 relational move features (`last_to` proximity/attack/escape, trades, tension, king activation). |
-| **3. ViatoNet V2** | `src/nn.h` | 378.8K-param FP16 neural network with FiLM Elo conditioning and rank-24 board-gated bilinear `From × To` policy head + WDL value head. |
+| **3. ViatoNet V3 / V2** | `src/nn_v3.h`, `src/v3_format.h`, `src/nn.h` | V3: 5.85M-param 6-layer INT8 Transformer (`5.82 MB`, AdaLN Elo `1050–3000`, `15×15` 2D relative bias, SIMD128). V2: 378.8K-param FP16 embedded fallback (`739.9 KB`). |
 | **4. Opening Book** | `src/book.h` | Elo-interpolated binary opening book (`6,118` entries across `3,686` positions) + empirical `[%clk]` think-time stats. |
-| **5. Strategy Layer** | `src/strategy.h` | Safety-bounded context re-ranking (`simplify` / `complicate` / `endgame`) with transparent before/after candidate ranks. |
-| **6. Psychology & Clock** | `src/mood.h` | Session mood, turn-by-turn tilt/focus shifts from eval deltas, and `>30s / 8–30s / <8s` cognitive degradation. |
-| **7. Cognitive PUCT** | `src/search.h` | Policy-guided MCTS with Elo-scaled node budget, tactical quiescence, mate vision gating, and human think-time synthesis. |
-| **8. Freestanding WASM** | `src/wasm_api.c` | `-nostdlib` C11 WASM exports with static arena allocation (zero heap fragmentation). |
+| **5. TT / NN Cache** | `src/tt.h` | `32,768`-slot (`NN_CACHE_BITS=15`) static zero-malloc Zobrist cache reusing NN policy/value and qsearch across transpositions. |
+| **6. Strategy Layer** | `src/strategy.h` | Safety-bounded context re-ranking (`simplify` / `complicate` / `endgame`) with transparent before/after candidate ranks. |
+| **7. Psychology & Clock** | `src/mood.h` | Session mood, turn-by-turn tilt/focus shifts from eval deltas, and `>30s / 8–30s / <8s` cognitive degradation. |
+| **8. Cognitive PUCT** | `src/search.h` | Policy-guided MCTS with Elo-scaled (and V3-tuned) node budget, Depth-Adaptive extension, Multi-PV motifs, root eval reuse, and human think-time synthesis. |
+| **9. Freestanding WASM** | `src/wasm_api.c` | `-nostdlib` C11 WASM exports with static arena allocation, auto-detection of embedded `VIATNET3`/`VIATNET2` weights, and zero heap fragmentation. |
 
 ---
 
@@ -285,9 +303,15 @@ Evaluated on strictly unseen Chess.com games (`1,864` games, `2026/10` & `2026/1
 * **WASM INT8 Parity (`32` golden positions vs PyTorch FP32):** **`32/32` Top-1 match**, `maxSqErr=0.00000`, `maxGlErr=0.00001`, `maxWdlErr=0.00847`, `meanTop1LogitDiff=0.0101`.
 * **Runtime Tuning:** Automatic V3 PUCT budget scales from `1` sim (`1000` Elo) to `32` sims (`3000` Elo, capped at `48` with depth-adaptive extension), root NN evaluation is reused across expansion, and the Zobrist TT cache holds **`32,768` slots** (`NN_CACHE_BITS=15`).
 
-### Loading `viato-v3-int8.bin` (Optional Upgrade Over Embedded V2)
+### Prebuilt Release Bundles (`v3.0.0`)
 
-Download `viato-v3-int8.bin` (`5.82 MB`) from GitHub Releases (`v3.0.0`) or pass a local path / CORS-enabled URL:
+All ready-to-use formats (with SHA-256 checksums) are published on [GitHub Releases (`v3.0.0`)](https://github.com/vadchil/viato-engine/releases/tag/v3.0.0):
+
+| Bundle | Files | Size | Notes |
+|---|---|---:|---|
+| **Standalone V3 (1 file)** | `viato-v3-standalone.js` | `8.30 MB` | WASM + V3 INT8 + book in Base64; drop-in `<script src>`, works over `file://`, no CORS. |
+| **V3 Embedded (WASM + JS)** | `viato-v3.wasm`, `viato-v3.js`, `viato-v3.cjs` | `6.22 MB` (`.wasm`) | V3 INT8 + book embedded directly; `hasV3Weights === true` at boot, no separate `.bin`. |
+| **Lightweight Default (`dist/`)** | `viato-engine.wasm`, `viato-standalone.js`, wrappers + `viato-v3-int8.bin` | `1.12 MB` (`.wasm`) | V2 embedded for instant boot; optionally lazy-load `viato-v3-int8.bin` (`5.82 MB`). |
 
 ```js
 import { ViatoEngine } from "./dist/viato-engine.js";
@@ -312,11 +336,11 @@ console.log(lazy.hasV3Weights); // true
 ### Run Tests & Examples
 
 ```bash
-npm test              # Runs 21 core WASM/tactics/UCI tests + 15 V2 Strategy/Mood/Panic tests
+npm test              # Runs 65 checks: 21 core WASM + 15 V2 + 13 V3 + 16 V3 runtime & golden parity
 npm run example:basic # Runs basic Node.js usage demo
 npm run example:game  # Runs simulated Blitz game loop with live mood & strategy telemetry
 npm run benchmark     # Runs 68-game multi-threaded Elo 1000-2500 calibration tournament
-npm run uci           # Launches UCI V2 CLI
+npm run uci           # Launches UCI V3 CLI
 ```
 
 ### Recompile WebAssembly From Source (Clang + LLD)
@@ -352,10 +376,10 @@ viato-engine/
 ├── dist/                      # Ready-to-use compiled bundles (WASM, ESM, CJS, TS, Worker, UCI, Standalone)
 ├── demo/index.html            # Interactive chessboard with live Strategy, Mood/Tilt & Clock Pressure UI
 ├── examples/                  # Copy-pasteable Node.js usage & simulated match loop examples
-├── src/                       # Zero-dependency C11 engine (chess, features, nn, book, strategy, mood, search, wasm_api)
-├── data/                      # Pre-trained V2 FP16 weights (739.9 KB), opening book (239.2 KB), clock stats
-├── train/                     # Reproducible Lichess data streamer, dataset builder, 10-thread AdamW trainer & packer
-├── tests/                     # Perft C suite, 160k unseen benchmark, 36-check WASM/V2 suite, Elo ladder tournament
+├── src/                       # Zero-dependency C11 engine (chess, features, nn, nn_v3, v3_format, tt, book, strategy, mood, search, wasm_api)
+├── data/                      # Pre-trained V2 FP16 weights (739.9 KB), opening book (239.2 KB); V3 INT8 weights hosted on Releases
+├── train/                     # Corpus/dataset scripts, V2 trainer, V3 PyTorch GPU trainer (train/v3_gpu/), asset packer & standalone builder
+├── tests/                     # Perft C suite, unseen benchmarks, 65-check WASM/V2/V3 runtime suite, Elo ladder tournament
 └── .github/workflows/ci.yml   # Automated CI verifying WASM tests, C Perft, and examples
 ```
 

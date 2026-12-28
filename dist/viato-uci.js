@@ -43,7 +43,7 @@ rl.on("line", async (raw) => {
   const cmd = parts[0];
 
   if (cmd === "uci") {
-    send("id name ViatoEngine 3.0-dev (Human Neural WASM 1000-3000 + Adaptive + MultiPV)");
+    send("id name ViatoEngine 3.0.0 (Human Neural WASM 1000-3000 + Adaptive + MultiPV)");
     send("id author ViatoEngine Project");
     send("option name UCI_LimitStrength type check default true");
     send("option name UCI_Elo type spin default 1600 min 1000 max 3000");
